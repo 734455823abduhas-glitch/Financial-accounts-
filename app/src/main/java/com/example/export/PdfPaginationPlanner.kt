@@ -36,31 +36,31 @@ internal object PdfPaginationPlanner {
 
             var availableHeight = if (pageIndex == 0) firstHeight else followingHeight
             if (usedHeight + rowHeight > availableHeight && currentPage.isNotEmpty()) {
-                pages += currentPage.toList()
+                pages.add(currentPage.toList())
                 currentPage = mutableListOf()
                 pageIndex++
                 usedHeight = 0f
                 availableHeight = followingHeight
             } else if (currentPage.isEmpty() && pageIndex == 0 && rowHeight > availableHeight) {
                 // Preserve the cover/first page even when its remaining space is too small.
-                pages += emptyList()
+                pages.add(emptyList())
                 pageIndex = 1
                 availableHeight = followingHeight
             }
 
-            currentPage += item
+            currentPage.add(item)
             usedHeight += rowHeight
 
             if (usedHeight > availableHeight && currentPage.size == 1) {
                 // Preserve a row that is taller than a full page rather than dropping it.
-                pages += currentPage.toList()
+                pages.add(currentPage.toList())
                 currentPage = mutableListOf()
                 pageIndex++
                 usedHeight = 0f
             }
         }
 
-        if (currentPage.isNotEmpty()) pages += currentPage.toList()
+        if (currentPage.isNotEmpty()) pages.add(currentPage.toList())
         return pages
     }
 }
