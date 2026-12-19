@@ -39,7 +39,8 @@ object PptxReportExporter {
     fun export(
         context: Context,
         summary: FinancialSummary,
-        settings: ReportSettings
+        settings: ReportSettings,
+        isApproved: Boolean = false
     ): File {
         val strings = AppStrings(settings.language)
         val isRtl = settings.language == AppLanguage.AR
@@ -132,25 +133,54 @@ object PptxReportExporter {
                 zip.closeEntry()
             }
 
-            put("[Content_Types].xml", contentTypesXml(slides.size))
+            val outputSlides = if (isApproved) slides else slides.map { slide ->
+                addDraftWatermark(slide, isRtl, xmlLang)
+            }
+
+            put("[Content_Types].xml", contentTypesXml(outputSlides.size))
             put("_rels/.rels", rootRelsXml())
             put("docProps/core.xml", corePropsXml(settings.reportTitle, settings.companyName, settings.reportDate))
-            put("docProps/app.xml", appPropsXml(slides.size))
-            put("ppt/presentation.xml", presentationXml(slides.size, xmlLang))
-            put("ppt/_rels/presentation.xml.rels", presentationRelsXml(slides.size))
+            put("docProps/app.xml", appPropsXml(outputSlides.size))
+            put("ppt/presentation.xml", presentationXml(outputSlides.size, xmlLang))
+            put("ppt/_rels/presentation.xml.rels", presentationRelsXml(outputSlides.size))
             put("ppt/theme/theme1.xml", themeXml(brandHex, goldHex))
             put("ppt/slideMasters/slideMaster1.xml", slideMasterXml())
             put("ppt/slideMasters/_rels/slideMaster1.xml.rels", slideMasterRelsXml())
             put("ppt/slideLayouts/slideLayout1.xml", slideLayoutXml())
             put("ppt/slideLayouts/_rels/slideLayout1.xml.rels", slideLayoutRelsXml())
 
-            slides.forEachIndexed { idx, xml ->
+            outputSlides.forEachIndexed { idx, xml ->
                 val num = idx + 1
                 put("ppt/slides/slide$num.xml", xml)
                 put("ppt/slides/_rels/slide$num.xml.rels", slideRelsXml())
             }
         }
         return file
+    }
+
+    private fun addDraftWatermark(slideXml: String, isRtl: Boolean, xmlLang: String): String {
+        val rtlAttr = if (isRtl) "1" else "0"
+        val align = "ctr"
+        val label = if (isRtl) "مسودة – غير معتمد" else "DRAFT – NOT APPROVED"
+        val bannerY = SLIDE_H - 420000L
+        val banner = rectShape(900, MARGIN_X, bannerY, CONTENT_W, 300000L, "FDECEB")
+        val text = textBox(
+            901,
+            MARGIN_X + 100000L,
+            bannerY + 30000L,
+            CONTENT_W - 200000L,
+            245000L,
+            label,
+            1450,
+            "B42318",
+            true,
+            align,
+            rtlAttr,
+            xmlLang
+        )
+        val closingTag = "</p:spTree>"
+        require(slideXml.contains(closingTag)) { "Invalid PPTX slide: shape tree closing tag is missing." }
+        return slideXml.replace(closingTag, banner + text + closingTag)
     }
 
     private fun isolateNum(raw: String, isRtl: Boolean): String =
@@ -512,7 +542,14 @@ object PptxReportExporter {
                 append(rectShape(id++, MARGIN_X, y, CONTENT_W, 800000, lightHex))
                 append(textBox(id++, MARGIN_X + 220000, y + 200000, CONTENT_W - 440000, 450000, strings.alertsNone, 1600, "157347", true, align, rtlAttr, xmlLang))
             } else {
-                summary.alerts.take(5).forEach { alert ->
+                val orderedAlerts = summary.alerts.sortedBy { alert ->
+                    when (alert.severity) {
+                        AlertSeverity.ERROR -> 0
+                        AlertSeverity.WARNING -> 1
+                        AlertSeverity.INFO -> 2
+                    }
+                }
+                orderedAlerts.take(5).forEach { alert ->
                     val accent = when (alert.severity) {
                         AlertSeverity.ERROR -> "B42318"
                         AlertSeverity.WARNING -> "B76E00"
@@ -525,9 +562,19 @@ object PptxReportExporter {
                     append(textBox(id++, MARGIN_X + 200000, y + 360000, CONTENT_W - 400000, 320000, alert.message(settings.language), 1080, darkHex, false, align, rtlAttr, xmlLang))
                     y += 830000L
                 }
+                val omittedCount = (orderedAlerts.size - 5).coerceAtLeast(0)
+                if (omittedCount > 0) {
+                    val omittedText = if (isRtl) {
+                        "تنبيه: لم يتم عرض ${NumberFormatters.localizeDigitsOnly(omittedCount.toString(), settings.numeralSystem)} تنبيه إضافي في هذا العرض؛ راجع تقرير PDF للاطلاع على جميع التنبيهات."
+                    } else {
+                        "Notice: $omittedCount additional alert(s) are not shown in this presentation. Review the PDF report for the complete alert list."
+                    }
+                    append(rectShape(id++, MARGIN_X, 5500000, CONTENT_W, 260000, "FDECEB"))
+                    append(textBox(id++, MARGIN_X + 120000, 5520000, CONTENT_W - 240000, 220000, omittedText, 950, "B42318", true, align, rtlAttr, xmlLang))
+                }
             }
-            append(rectShape(id++, MARGIN_X, 5780000, CONTENT_W, 650000, "FBF3DF"))
-            append(textBox(id, MARGIN_X + 200000, 5880000, CONTENT_W - 400000, 450000, strings.pptxFontNote, 1100, "7A5A0F", true, align, rtlAttr, xmlLang))
+            append(rectShape(id++, MARGIN_X, 5830000, CONTENT_W, 570000, "FBF3DF"))
+            append(textBox(id, MARGIN_X + 200000, 5900000, CONTENT_W - 400000, 420000, strings.pptxFontNote, 1050, "7A5A0F", true, align, rtlAttr, xmlLang))
         }
         return wrapSlide(shapes)
     }
