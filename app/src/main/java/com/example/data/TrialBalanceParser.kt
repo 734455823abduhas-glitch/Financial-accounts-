@@ -806,7 +806,7 @@ object TrialBalanceParser {
             "نقدية", "نقد بالصندوق", "الصندوق", "صندوق", "خزينة",
             "حساب بنكي", "حساب مصرفي", "حساب جاري", "الحساب الجاري",
             "رصيد البنك", "رصيد المصرف", "نقدية بالبنك", "نقدية لدى البنك"
-        ) || Regex("""\\bcash\\b""").containsMatchIn(normalizedName)
+        ) || Regex("""\bcash\b""").containsMatchIn(normalizedName)
 
         if (explicitlyCash) return true
 

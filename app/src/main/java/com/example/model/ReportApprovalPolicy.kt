@@ -30,6 +30,8 @@ object ReportApprovalPolicy {
             appendField(settings.reportTitle)
             appendField(settings.reportDate)
             appendField(settings.currencyLabel)
+            appendField(settings.brandColorHex.toString())
+            appendField(settings.isDarkMode?.toString().orEmpty())
             appendField(settings.language.name)
             appendField(settings.numeralSystem.name)
             appendField(settings.logoUri.orEmpty())

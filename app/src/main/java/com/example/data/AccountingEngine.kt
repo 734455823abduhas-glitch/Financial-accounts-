@@ -384,7 +384,11 @@ object AccountingEngine {
             "مخصص هبوط قيمة اصل",
             "مخصص هبوط قيمة الاصول",
             "مخصص انخفاض قيمة اصل",
-            "مخصص انخفاض قيمة الاصول"
+            "مخصص انخفاض قيمة الاصول",
+            "مخصص ديون مشكوك فيها",
+            "مخصص ديون مشكوك في تحصيلها",
+            "مخصص خسائر ائتمانية متوقعة",
+            "مخصص انخفاض قيمة الذمم المدينة"
         )
         val explicitEnglishContraTerms = listOf(
             "accumulated depreciation",
@@ -396,7 +400,11 @@ object AccountingEngine {
             "acc dep",
             "contra asset",
             "contra-asset",
-            "contra_asset"
+            "contra_asset",
+            "allowance for doubtful accounts",
+            "allowance for doubtful debts",
+            "expected credit loss allowance",
+            "accumulated impairment"
         )
         val assetOnlyArabicTerms = listOf(
             "اهلاك",

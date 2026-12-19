@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AccountingEngine
+import com.example.data.AccountingValidationException
 import com.example.data.MappingTemplateStore
 import com.example.data.BackupDecodeResult
 import com.example.data.MizanBackupManager
@@ -83,20 +84,35 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) { repository.load() }
             }.getOrNull()
             if (stored != null) {
+                val analysis = runCatching { AccountingEngine.analyze(stored.rows) }
                 _uiState.update {
-                    it.copy(
-                        rows = stored.rows,
-                        summary = AccountingEngine.analyze(stored.rows),
-                        sourceLabel = stored.metadata.sourceLabel,
-                        sourceAccountCount = stored.metadata.sourceAccountCount,
-                        currentPeriodLabel = stored.metadata.currentPeriodLabel,
-                        previousPeriodLabel = stored.metadata.previousPeriodLabel,
-                        statusMessage = if (isAr()) {
-                            "تمت استعادة ${stored.rows.size} حساباً محفوظاً محلياً."
-                        } else {
-                            "Restored ${stored.rows.size} locally saved accounts."
-                        }
-                    )
+                    if (analysis.isSuccess) {
+                        it.copy(
+                            rows = stored.rows,
+                            summary = analysis.getOrThrow(),
+                            sourceLabel = stored.metadata.sourceLabel,
+                            sourceAccountCount = stored.metadata.sourceAccountCount,
+                            currentPeriodLabel = stored.metadata.currentPeriodLabel,
+                            previousPeriodLabel = stored.metadata.previousPeriodLabel,
+                            statusMessage = if (isAr()) {
+                                "تمت استعادة ${stored.rows.size} حساباً محفوظاً محلياً."
+                            } else {
+                                "Restored ${stored.rows.size} locally saved accounts."
+                            }
+                        )
+                    } else {
+                        it.copy(
+                            rows = stored.rows,
+                            summary = null,
+                            sourceLabel = stored.metadata.sourceLabel,
+                            sourceAccountCount = stored.metadata.sourceAccountCount,
+                            errorMessage = if (isAr()) {
+                                "تعذّر تحليل البيانات المحفوظة: ${analysis.exceptionOrNull()?.message}"
+                            } else {
+                                "Saved data failed validation: ${analysis.exceptionOrNull()?.message}"
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -241,7 +257,22 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun handleParseResult(result: ParseResult) {
         when (result) {
             is ParseResult.Success -> {
-                val summary = AccountingEngine.analyze(result.rows)
+                val summary = try {
+                    AccountingEngine.analyze(result.rows)
+                } catch (error: AccountingValidationException) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = null,
+                            errorMessage = if (isAr()) {
+                                "رُفض الاستيراد بسبب أخطاء في ميزان المراجعة:\n${error.message}"
+                            } else {
+                                "Import rejected because the trial balance contains invalid rows:\n${error.message}"
+                            }
+                        )
+                    }
+                    return
+                }
                 val persistenceError = runCatching {
                     persistenceMutex.withLock {
                         withContext(Dispatchers.IO) {
@@ -566,6 +597,21 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 is BackupDecodeResult.Success -> {
                     val stored = decoded.dataset
+                    val restoredSummary = try {
+                        AccountingEngine.analyze(stored.rows)
+                    } catch (error: AccountingValidationException) {
+                        _uiState.update {
+                            it.copy(
+                                isBusy = false,
+                                errorMessage = if (isAr()) {
+                                    "رُفضت النسخة الاحتياطية لوجود بيانات محاسبية غير صالحة:\n${error.message}"
+                                } else {
+                                    "Backup rejected because it contains invalid accounting data:\n${error.message}"
+                                }
+                            )
+                        }
+                        return@launch
+                    }
                     val saveResult = runCatching {
                         persistenceMutex.withLock {
                             withContext(Dispatchers.IO) { repository.restore(stored) }
@@ -576,7 +622,7 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
                             it.copy(
                                 isBusy = false,
                                 rows = stored.rows,
-                                summary = AccountingEngine.analyze(stored.rows),
+                                summary = restoredSummary,
                                 sourceLabel = stored.metadata.sourceLabel,
                                 sourceAccountCount = stored.metadata.sourceAccountCount,
                                 currentPeriodLabel = stored.metadata.currentPeriodLabel,
