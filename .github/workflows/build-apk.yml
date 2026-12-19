@@ -20,7 +20,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          cache: gradle
+
+      - name: Setup Gradle with cache
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Ensure Gradle wrapper is executable
         run: chmod +x ./gradlew
@@ -41,6 +43,15 @@ jobs:
 
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Upload Unit Test Reports on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace

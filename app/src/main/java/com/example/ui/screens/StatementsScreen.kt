@@ -32,7 +32,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -102,7 +102,7 @@ fun StatementsScreen(
                 SectionHeader(title = strings.statementsTitle)
             }
 
-            ScrollableTabRow(
+            PrimaryScrollableTabRow(
                 selectedTabIndex = tabs.indexOfFirst { it.first == state.activeStatementTab }.coerceAtLeast(0),
                 edgePadding = 16.dp,
                 containerColor = MaterialTheme.colorScheme.background

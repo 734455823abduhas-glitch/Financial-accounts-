@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
@@ -30,9 +32,7 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Percent
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Savings
-import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.AlertDialog
@@ -225,7 +225,7 @@ fun DashboardScreen(
                             KpiMetricCard(
                                 label = strings.kpiTotalLiabilities,
                                 value = NumberFormatters.formatCompact(summary.totalLiabilities, numerals, currency),
-                                icon = Icons.Rounded.ReceiptLong,
+                                icon = Icons.AutoMirrored.Rounded.ReceiptLong,
                                 accentColor = ChartTeal,
                                 deltaText = liabDelta.first,
                                 deltaPositive = !liabDelta.second,
@@ -272,7 +272,7 @@ fun DashboardScreen(
                             KpiMetricCard(
                                 label = strings.kpiNetMargin,
                                 value = NumberFormatters.formatPercent(summary.netProfitMargin, numerals),
-                                icon = Icons.Rounded.ShowChart,
+                                icon = Icons.AutoMirrored.Rounded.ShowChart,
                                 accentColor = if ((summary.netProfitMargin ?: 0.0) >= 0) StatusPositive else StatusNegative,
                                 modifier = Modifier.weight(1f)
                             )
