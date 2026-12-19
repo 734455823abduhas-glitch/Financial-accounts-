@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
@@ -255,5 +254,4 @@ object ShareHelper {
         }
         printManager.print(jobName, adapter, null)
     }
-}
 }

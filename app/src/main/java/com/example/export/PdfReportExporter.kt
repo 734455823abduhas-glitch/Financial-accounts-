@@ -580,7 +580,12 @@ object PdfReportExporter {
         fun drawAlertCard(canvas: Canvas, topY: Float, alert: SmartAlert): Float {
             val titleText = alert.title(settings.language)
             val messageText = alert.message(settings.language)
-            val titleLayout = buildLayout(titleText, CONTENT_WIDTH - 24f, 9f, darkInk, bold = true)
+            val foreground = when (alert.severity) {
+                AlertSeverity.ERROR -> negativeColor
+                AlertSeverity.WARNING -> warningColor
+                AlertSeverity.INFO -> Color.parseColor("#175CD3")
+            }
+            val titleLayout = buildLayout(titleText, CONTENT_WIDTH - 24f, 9f, foreground, bold = true)
             val messageLayout = buildLayout(messageText, CONTENT_WIDTH - 24f, 8f, darkInk)
             val boxHeight = titleLayout.height + messageLayout.height + 16f
             val background = when (alert.severity) {
@@ -596,8 +601,6 @@ object PdfReportExporter {
             val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = background }
             canvas.drawRoundRect(RectF(MARGIN, topY, PAGE_WIDTH - MARGIN, topY + boxHeight), 7f, 7f, boxPaint)
 
-            val titlePaint = makeTextPaint(9f, foreground, bold = true)
-            val messagePaint = makeTextPaint(8f, darkInk, bold = false)
             canvas.save()
             canvas.translate(MARGIN + 12f, topY + 6f)
             titleLayout.draw(canvas)
@@ -707,28 +710,6 @@ object PdfReportExporter {
         val totalPages = 2 + (alertPages.size - 1).coerceAtLeast(0) + variancePageCount
         val pdf = PdfDocument()
         var currentPageNum = 0
-        val varianceChunks: List<List<VarianceItem>> = if (summary.hasPreviousPeriod && summary.varianceItems.isNotEmpty()) {
-            val firstPageCap = if (summary.cashFlowEstimate != null) 12 else 20
-            val nextPageCap = 24
-            val result = mutableListOf<List<VarianceItem>>()
-            var cursor = 0
-            val firstEnd = minOf(cursor + firstPageCap, summary.varianceItems.size)
-            result.add(summary.varianceItems.subList(cursor, firstEnd))
-            cursor = firstEnd
-            while (cursor < summary.varianceItems.size) {
-                val end = minOf(cursor + nextPageCap, summary.varianceItems.size)
-                result.add(summary.varianceItems.subList(cursor, end))
-                cursor = end
-            }
-            result
-        } else {
-            emptyList()
-        }
-
-        val totalPages = 2 + varianceChunks.size + (if (summary.hasPreviousPeriod && varianceChunks.isEmpty() && summary.cashFlowEstimate != null) 1 else 0)
-        val pdf = PdfDocument()
-        var currentPageNum = 0
-
         // ============================================================
         // PAGE 1: Cover Banner, Balance Check, KPI Grid, Smart Alerts
         // ============================================================
