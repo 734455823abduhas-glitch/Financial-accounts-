@@ -21,6 +21,7 @@ import com.example.model.AlertSeverity
 import com.example.model.AppLanguage
 import com.example.model.FinancialSummary
 import com.example.model.ReportSettings
+import com.example.model.SmartAlert
 import com.example.model.VarianceItem
 import java.io.File
 import java.io.FileOutputStream
@@ -46,7 +47,8 @@ object PdfReportExporter {
     fun export(
         context: Context,
         summary: FinancialSummary,
-        settings: ReportSettings
+        settings: ReportSettings,
+        isApproved: Boolean = false
     ): File {
         val strings = AppStrings(settings.language)
         val isRtl = settings.language == AppLanguage.AR
@@ -256,6 +258,23 @@ object PdfReportExporter {
                 val pfm = pagePaint.fontMetrics
                 drawLtrRun(canvas, pageText, PAGE_WIDTH - MARGIN - pw, footerCenterY - (pfm.ascent + pfm.descent) / 2f, pagePaint)
             }
+        }
+
+        fun drawWatermark(canvas: Canvas) {
+            if (isApproved) return
+            val watermark = if (isRtl) "مسودة – غير معتمد" else "DRAFT – NOT APPROVED"
+            val watermarkPaint = makeTextPaint(30f, Color.argb(48, 180, 35, 24), bold = true)
+            val layout = StaticLayout.Builder.obtain(
+                watermark, 0, watermark.length, watermarkPaint, CONTENT_WIDTH.toInt()
+            ).setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setTextDirection(if (isRtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
+                .setIncludePad(false)
+                .build()
+            canvas.save()
+            canvas.rotate(-24f, PAGE_WIDTH / 2f, PAGE_HEIGHT / 2f)
+            canvas.translate(MARGIN, (PAGE_HEIGHT - layout.height) / 2f)
+            layout.draw(canvas)
+            canvas.restore()
         }
 
         fun drawPageHeader(canvas: Canvas, title: String, suffixFraction: String? = null) {
@@ -536,7 +555,158 @@ object PdfReportExporter {
             return y + rowHeight
         }
 
-        // Pre-compute variance pagination chunks so totalPages is exact
+        fun varianceItemHeight(item: VarianceItem): Float {
+            val wAccount = CONTENT_WIDTH * 0.40f
+            val codeStr = NumberFormatters.localizeDigitsOnly(item.code, settings.numeralSystem)
+            val codePaint = makeTextPaint(7.6f, mutedInk, bold = true)
+            val codeWidth = codePaint.measureText(codeStr) + 10f
+            val nameLayout = buildLayout(
+                item.name,
+                wAccount - codeWidth - 10f,
+                8f,
+                darkInk,
+                bold = false,
+                align = if (isRtl) Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL
+            )
+            return max(26f, nameLayout.height + 10f)
+        }
+
+        fun alertBoxHeight(alert: SmartAlert): Float {
+            val titleLayout = buildLayout(alert.title(settings.language), CONTENT_WIDTH - 24f, 9f, darkInk, bold = true)
+            val messageLayout = buildLayout(alert.message(settings.language), CONTENT_WIDTH - 24f, 8f, darkInk)
+            return titleLayout.height + messageLayout.height + 16f
+        }
+
+        fun drawAlertCard(canvas: Canvas, topY: Float, alert: SmartAlert): Float {
+            val titleText = alert.title(settings.language)
+            val messageText = alert.message(settings.language)
+            val titleLayout = buildLayout(titleText, CONTENT_WIDTH - 24f, 9f, darkInk, bold = true)
+            val messageLayout = buildLayout(messageText, CONTENT_WIDTH - 24f, 8f, darkInk)
+            val boxHeight = titleLayout.height + messageLayout.height + 16f
+            val background = when (alert.severity) {
+                AlertSeverity.ERROR -> Color.parseColor("#FDECEB")
+                AlertSeverity.WARNING -> Color.parseColor("#FEF4E2")
+                AlertSeverity.INFO -> Color.parseColor("#EFF4FF")
+            }
+            val foreground = when (alert.severity) {
+                AlertSeverity.ERROR -> negativeColor
+                AlertSeverity.WARNING -> warningColor
+                AlertSeverity.INFO -> Color.parseColor("#175CD3")
+            }
+            val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = background }
+            canvas.drawRoundRect(RectF(MARGIN, topY, PAGE_WIDTH - MARGIN, topY + boxHeight), 7f, 7f, boxPaint)
+
+            val titlePaint = makeTextPaint(9f, foreground, bold = true)
+            val messagePaint = makeTextPaint(8f, darkInk, bold = false)
+            canvas.save()
+            canvas.translate(MARGIN + 12f, topY + 6f)
+            titleLayout.draw(canvas)
+            canvas.restore()
+            canvas.save()
+            canvas.translate(MARGIN + 12f, topY + 8f + titleLayout.height)
+            messageLayout.draw(canvas)
+            canvas.restore()
+            return topY + boxHeight + 6f
+        }
+
+        val sortedAlerts = summary.alerts.sortedBy { alert ->
+            when (alert.severity) {
+                AlertSeverity.ERROR -> 0
+                AlertSeverity.WARNING -> 1
+                AlertSeverity.INFO -> 2
+            }
+        }
+        val alertPages: List<List<SmartAlert>> = if (sortedAlerts.isEmpty()) {
+            emptyList()
+        } else {
+            val result = mutableListOf<List<SmartAlert>>()
+            var pageItems = mutableListOf<SmartAlert>()
+            var isFirstPage = true
+            var usedHeight = 0f
+            var availableHeight = CONTENT_BOTTOM_Y - 529f
+            sortedAlerts.forEach { alert ->
+                val requiredHeight = alertBoxHeight(alert) + 6f
+                if (usedHeight + requiredHeight > availableHeight && pageItems.isNotEmpty()) {
+                    result.add(pageItems.toList())
+                    pageItems = mutableListOf()
+                    isFirstPage = false
+                    usedHeight = 0f
+                    availableHeight = CONTENT_BOTTOM_Y - 88f
+                }
+                if (usedHeight + requiredHeight > availableHeight && pageItems.isEmpty() && isFirstPage) {
+                    result.add(emptyList())
+                    isFirstPage = false
+                    availableHeight = CONTENT_BOTTOM_Y - 88f
+                }
+                pageItems.add(alert)
+                usedHeight += requiredHeight
+                if (usedHeight > availableHeight && pageItems.size == 1) {
+                    result.add(pageItems.toList())
+                    pageItems = mutableListOf()
+                    usedHeight = 0f
+                }
+            }
+            if (pageItems.isNotEmpty()) result.add(pageItems.toList())
+            result
+        }
+
+        // Pre-compute variance pagination chunks from measured text heights.
+        val varianceChunks: List<List<VarianceItem>> = if (summary.hasPreviousPeriod && summary.varianceItems.isNotEmpty()) {
+            fun twoColumnRowHeight(label: String): Float {
+                val labelLayout = buildLayout(
+                    label, CONTENT_WIDTH * 0.62f - 10f, 9f, darkInk,
+                    align = if (isRtl) Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL
+                )
+                return max(23f, labelLayout.height + 11f)
+            }
+
+            var firstRowsY = 66f
+            summary.cashFlowEstimate?.let {
+                firstRowsY += 18f
+                firstRowsY += buildLayout(strings.cfDisclaimer, CONTENT_WIDTH, 8f, mutedInk).height + 10f
+                listOf(
+                    strings.cfOperating, strings.cfInvesting, strings.cfFinancing,
+                    strings.cfNetChange, strings.cfOpening, strings.cfEstClosing, strings.cfActualClosing
+                ).forEach { label -> firstRowsY += twoColumnRowHeight(label) }
+                firstRowsY += 20f
+            }
+            firstRowsY += 20f + 24f // Variance section heading and table header.
+            val followingRowsY = 66f + 20f + 24f
+
+            val result = mutableListOf<List<VarianceItem>>()
+            var cursor = 0
+            while (cursor < summary.varianceItems.size) {
+                val rowY = if (result.isEmpty()) firstRowsY else followingRowsY
+                val available = (CONTENT_BOTTOM_Y - rowY).coerceAtLeast(26f)
+                var used = 0f
+                val pageItems = mutableListOf<VarianceItem>()
+                while (cursor < summary.varianceItems.size) {
+                    val item = summary.varianceItems[cursor]
+                    val height = varianceItemHeight(item)
+                    if (pageItems.isNotEmpty() && used + height > available) break
+                    pageItems.add(item)
+                    used += height
+                    cursor++
+                    if (used >= available) break
+                }
+                if (pageItems.isEmpty()) {
+                    // Defensive forward progress: a row is never discarded.
+                    pageItems.add(summary.varianceItems[cursor])
+                    cursor++
+                }
+                result.add(pageItems)
+            }
+            result
+        } else {
+            emptyList()
+        }
+
+        val hasCashFlowOnlyPage = summary.hasPreviousPeriod &&
+            varianceChunks.isEmpty() && summary.cashFlowEstimate != null
+        val variancePageCount = if (varianceChunks.isNotEmpty()) varianceChunks.size else if (hasCashFlowOnlyPage) 1 else 0
+        val totalPages = 2 + (alertPages.size - 1).coerceAtLeast(0) + variancePageCount
+        val pdf = PdfDocument()
+        var currentPageNum = 0
         val varianceChunks: List<List<VarianceItem>> = if (summary.hasPreviousPeriod && summary.varianceItems.isNotEmpty()) {
             val firstPageCap = if (summary.cashFlowEstimate != null) 12 else 20
             val nextPageCap = 24
@@ -713,36 +883,52 @@ object PdfReportExporter {
         drawText(c1, strings.alertsTitle, MARGIN, y, CONTENT_WIDTH, 13f, brandColor, bold = true)
         y += 22f
 
-        if (summary.alerts.isEmpty()) {
+        if (alertPages.isEmpty()) {
             paint.color = Color.parseColor("#E4F4EC")
             c1.drawRoundRect(RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + 36f), 8f, 8f, paint)
             drawText(c1, strings.alertsNone, MARGIN + 12f, y + 11f, CONTENT_WIDTH - 24f, 9.5f, positiveColor, bold = true)
         } else {
-            summary.alerts.take(6).forEach { alert ->
-                val titleL = buildLayout(alert.title(settings.language), CONTENT_WIDTH - 24f, 9f, darkInk, bold = true)
-                val msgL = buildLayout(alert.message(settings.language), CONTENT_WIDTH - 24f, 8f, darkInk)
-                val boxH = titleL.height + msgL.height + 16f
-                if (y + boxH > CONTENT_BOTTOM_Y) return@forEach
-                val bg = when (alert.severity) {
-                    AlertSeverity.ERROR -> Color.parseColor("#FDECEB")
-                    AlertSeverity.WARNING -> Color.parseColor("#FEF4E2")
-                    AlertSeverity.INFO -> Color.parseColor("#EFF4FF")
-                }
-                val fg = when (alert.severity) {
-                    AlertSeverity.ERROR -> negativeColor
-                    AlertSeverity.WARNING -> warningColor
-                    AlertSeverity.INFO -> Color.parseColor("#175CD3")
-                }
-                paint.color = bg
-                c1.drawRoundRect(RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + boxH), 7f, 7f, paint)
-                drawText(c1, alert.title(settings.language), MARGIN + 12f, y + 6f, CONTENT_WIDTH - 24f, 9f, fg, bold = true)
-                drawText(c1, alert.message(settings.language), MARGIN + 12f, y + 8f + titleL.height, CONTENT_WIDTH - 24f, 8f, darkInk)
-                y += boxH + 6f
+            val firstPageAlerts = alertPages.firstOrNull().orEmpty()
+            if (firstPageAlerts.isEmpty()) {
+                drawText(
+                    c1,
+                    if (isRtl) "تستكمل التنبيهات في الصفحات التالية." else "The alerts continue on the following pages.",
+                    MARGIN + 12f, y + 4f, CONTENT_WIDTH - 24f, 8.5f, warningColor, bold = true
+                )
+            } else {
+                firstPageAlerts.forEach { alert -> y = drawAlertCard(c1, y, alert) }
             }
         }
 
+        drawWatermark(c1)
         drawFooter(c1, currentPageNum, totalPages)
         pdf.finishPage(page1)
+
+        // Additional alert pages are measured and sorted by severity. No alert is silently dropped.
+        alertPages.drop(1).forEachIndexed { pageIndex, pageAlerts ->
+            currentPageNum++
+            val alertPage = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, currentPageNum).create())
+            val alertCanvas = alertPage.canvas
+            val fraction = NumberFormatters.localizeDigitsOnly(
+                "${pageIndex + 2}/${alertPages.size}", settings.numeralSystem
+            )
+            drawPageHeader(
+                alertCanvas,
+                if (isRtl) "استكمال التنبيهات" else "Alerts (continued)",
+                suffixFraction = fraction
+            )
+            var alertY = 66f
+            drawText(
+                alertCanvas,
+                if (isRtl) "التنبيهات مرتبة حسب الخطورة" else "Alerts ordered by severity",
+                MARGIN, alertY, CONTENT_WIDTH, 10f, brandColor, bold = true
+            )
+            alertY += 22f
+            pageAlerts.forEach { alert -> alertY = drawAlertCard(alertCanvas, alertY, alert) }
+            drawWatermark(alertCanvas)
+            drawFooter(alertCanvas, currentPageNum, totalPages)
+            pdf.finishPage(alertPage)
+        }
 
         // ============================================================
         // PAGE 2: Income Statement & Balance Sheet
@@ -860,13 +1046,14 @@ object PdfReportExporter {
             }
         }
 
+        drawWatermark(c2)
         drawFooter(c2, currentPageNum, totalPages)
         pdf.finishPage(page2)
 
         // ============================================================
         // PAGE 3+: Estimated Cash Flow & Complete Paginated Variance
         // ============================================================
-        if (summary.hasPreviousPeriod && (varianceChunks.isNotEmpty() || summary.cashFlowEstimate != null)) {
+        if (variancePageCount > 0) {
             val pagesToRender = if (varianceChunks.isEmpty()) listOf(emptyList()) else varianceChunks
             pagesToRender.forEachIndexed { chunkIdx, items ->
                 currentPageNum++
@@ -903,12 +1090,12 @@ object PdfReportExporter {
                     y = drawVarianceHeaderRow(cv, y)
 
                     items.forEachIndexed { idx, item ->
-                        if (y > CONTENT_BOTTOM_Y - 22f) return@forEachIndexed
                         val rowBg = if (idx % 2 == 1) Color.parseColor("#F7F9F7") else null
                         y = drawVarianceDataRow(cv, y, item, rowBg)
                     }
                 }
 
+                drawWatermark(cv)
                 drawFooter(cv, currentPageNum, totalPages)
                 pdf.finishPage(pg)
             }
