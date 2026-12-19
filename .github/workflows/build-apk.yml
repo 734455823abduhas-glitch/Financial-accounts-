@@ -28,6 +28,19 @@ jobs:
       - name: Ensure Gradle wrapper is executable
         run: chmod +x ./gradlew
 
+      - name: Restore stable debug keystore from repository secret
+        env:
+          MIZAN_DEBUG_KEYSTORE_BASE64: ${{ secrets.MIZAN_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$MIZAN_DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$MIZAN_DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+            test -s debug.keystore
+            keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null
+            echo "::notice::Using the repository's stable debug signing key."
+          else
+            echo "::warning::MIZAN_DEBUG_KEYSTORE_BASE64 is not configured; the fallback debug key is generated for this run and may not support APK updates over an earlier CI build."
+          fi
+
       - name: Ensure debug.keystore exists for CI signing
         run: |
           if [ ! -f debug.keystore ]; then
