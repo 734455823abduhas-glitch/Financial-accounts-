@@ -593,11 +593,6 @@ object PdfReportExporter {
                 AlertSeverity.WARNING -> Color.parseColor("#FEF4E2")
                 AlertSeverity.INFO -> Color.parseColor("#EFF4FF")
             }
-            val foreground = when (alert.severity) {
-                AlertSeverity.ERROR -> negativeColor
-                AlertSeverity.WARNING -> warningColor
-                AlertSeverity.INFO -> Color.parseColor("#175CD3")
-            }
             val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = background }
             canvas.drawRoundRect(RectF(MARGIN, topY, PAGE_WIDTH - MARGIN, topY + boxHeight), 7f, 7f, boxPaint)
 
