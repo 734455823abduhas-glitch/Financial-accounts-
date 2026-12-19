@@ -423,12 +423,22 @@ fun PeriodComparisonCard(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Bottom
                     ) {
-                        Text(
-                            text = NumberFormatters.formatCompact(curr, numerals),
-                            style = NumberTextStyle.copy(fontSize = 9.sp),
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1
-                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = NumberFormatters.formatCompact(curr, numerals),
+                                style = NumberTextStyle.copy(fontSize = 9.sp),
+                                color = if (curr < 0.0) ChartCoral else MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = NumberFormatters.formatCompact(prev, numerals),
+                                style = NumberTextStyle.copy(fontSize = 8.5.sp),
+                                color = if (prev < 0.0) ChartCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(
                             modifier = Modifier.height(92.dp),
