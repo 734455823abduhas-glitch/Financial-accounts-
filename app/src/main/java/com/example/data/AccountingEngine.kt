@@ -244,16 +244,10 @@ object AccountingEngine {
             )
         }
 
-        // Reversed balance nature (ignoring contra-assets like accumulated depreciation)
+        // Reversed balance nature (ignoring contra-assets such as accumulated depreciation / amortization)
         for (row in rows) {
             if (row.category == AccountCategory.UNMAPPED) continue
-            val isContraKeyword = row.name.contains("مجمع") ||
-                row.name.contains("مخصص") ||
-                row.name.contains("إهلاك") ||
-                row.name.contains("اهلاك") ||
-                row.name.contains("accum", ignoreCase = true) ||
-                row.name.contains("allowance", ignoreCase = true)
-            if (isContraKeyword) continue
+            if (isContraAssetAccount(row)) continue
 
             val natural = row.naturalBalance()
             if (natural < -1.0) {
@@ -338,5 +332,68 @@ object AccountingEngine {
         }
 
         return alerts
+    }
+
+    private fun isContraAssetAccount(row: TrialBalanceRow): Boolean {
+        val normName = normalizeArabicForMatch(row.name)
+        val normCode = row.code.lowercase(Locale.US)
+        val isAssetCategory = row.category == AccountCategory.CURRENT_ASSETS ||
+            row.category == AccountCategory.NON_CURRENT_ASSETS
+
+        val alwaysContraAr = listOf(
+            "مجمع اهلاك",
+            "مجمع استهلاك",
+            "مجمع اطفاء",
+            "مجمع استنفاذ",
+            "مجمع",
+            "اهلاك متراكم",
+            "استهلاك متراكم",
+            "اطفاء متراكم",
+            "مخصص"
+        )
+        val assetOnlyContraAr = listOf(
+            "اهلاك",
+            "استهلاك",
+            "هبوط",
+            "م. اهلاك",
+            "م.اهلاك"
+        )
+        val alwaysContraEn = listOf(
+            "accumulated depreciation",
+            "accum. depr",
+            "acc. dep",
+            "acc dep",
+            "accumulated amortization",
+            "accumulated depletion",
+            "accum",
+            "contra asset",
+            "contra-asset",
+            "contra_asset",
+            "contra",
+            "allowance",
+            "impairment",
+            "depreciation reserve"
+        )
+
+        return alwaysContraAr.any { normName.contains(it) } ||
+            (isAssetCategory && assetOnlyContraAr.any { normName.contains(it) }) ||
+            alwaysContraEn.any { normName.contains(it) || normCode.contains(it) }
+    }
+
+    private fun normalizeArabicForMatch(input: String): String {
+        val lower = input.lowercase(Locale.US)
+        val sb = StringBuilder(lower.length)
+        for (ch in lower) {
+            when (ch) {
+                // Remove Arabic diacritics (tashkeel) and tatweel
+                in '\u064B'..'\u065F', '\u0670', '\u0640' -> continue
+                // Normalize Alef variants
+                'أ', 'إ', 'آ', 'ٱ' -> sb.append('ا')
+                // Normalize Teh Marbuta & Alef Maksura lightly for safer matching
+                'ى' -> sb.append('ي')
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString().replace(Regex("\\s+"), " ").trim()
     }
 }

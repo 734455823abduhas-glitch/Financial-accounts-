@@ -7,7 +7,9 @@ import com.example.model.AccountCategory
 import com.example.model.AlertSeverity
 import com.example.model.AppLanguage
 import com.example.model.FinancialSummary
+import com.example.model.NumeralSystem
 import com.example.model.ReportSettings
+import com.example.model.VarianceItem
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
@@ -17,12 +19,21 @@ import java.util.zip.ZipOutputStream
 /**
  * Pure Kotlin OOXML PowerPoint (.pptx) generator producing a valid widescreen 16:9 presentation
  * completely offline with zero external libraries.
- * Includes full core/app metadata, native RTL table flags, and smart variance slide pagination.
+ *
+ * Full Arabic RTL support:
+ * - Every Arabic paragraph specifies rtl="1" and algn="r" inside <a:pPr>.
+ * - Every text run specifies lang="ar-SA" (or "en-US") and Arial in <a:latin>, <a:ea>, and <a:cs>.
+ * - Every table sets rtl="1" on <a:tblPr> with spec-compliant logical column order (no double reversal).
+ * - All tables and text boxes fit strictly within 16:9 slide bounds with >= 0.54 in safe horizontal margins.
+ * - Numeric + currency tokens use separate <a:r> runs with LRM isolation on the signed number.
  */
 object PptxReportExporter {
 
     private const val SLIDE_W = 12192000L // 13.333 in (16:9)
     private const val SLIDE_H = 6858000L  // 7.5 in
+    private const val MARGIN_X = 500000L  // 0.547 in (>= 0.4 in safe margin on both sides)
+    private const val CONTENT_W = SLIDE_W - MARGIN_X * 2L // 11,192,000 EMU (12.24 in)
+    private const val FONT_AR = "Arial"
     private const val LRM = "\u200E"
 
     fun export(
@@ -41,42 +52,48 @@ object PptxReportExporter {
         val greenHex = "157347"
         val redHex = "B42318"
 
-        fun money(v: Double): String {
-            val s = NumberFormatters.formatMoney(v, settings.numeralSystem, settings.currencyLabel)
-            return if (isRtl) "$LRM$s$LRM" else s
-        }
-
-        fun compact(v: Double): String {
-            val s = NumberFormatters.formatCompact(v, settings.numeralSystem)
-            return if (isRtl) "$LRM$s$LRM" else s
-        }
-
-        fun pct(v: Double?, showSign: Boolean = false): String {
-            val s = NumberFormatters.formatPercent(v, settings.numeralSystem, showSign)
-            return if (isRtl) "$LRM$s$LRM" else s
-        }
-
-        fun ratio(v: Double?): String {
-            val s = NumberFormatters.formatRatio(v, settings.numeralSystem)
-            return if (isRtl) "$LRM$s$LRM" else s
-        }
-
         val slides = mutableListOf<String>()
         slides.add(buildCoverSlide(settings, strings, isRtl, xmlLang, brandHex, goldHex))
-        slides.add(buildKpiSlide(summary, settings, strings, isRtl, xmlLang, brandHex, lightHex, darkHex, mutedHex, goldHex, greenHex, redHex, ::money, { pct(it) }, ::ratio))
-        slides.add(buildIncomeSlide(summary, settings, strings, isRtl, xmlLang, brandHex, lightHex, darkHex, mutedHex, greenHex, redHex, ::money))
-        slides.add(buildBalanceSheetSlide(summary, settings, strings, isRtl, xmlLang, brandHex, lightHex, darkHex, mutedHex, greenHex, redHex, ::money))
+        slides.add(
+            buildKpiSlide(
+                summary, settings, strings, isRtl, xmlLang,
+                brandHex, lightHex, darkHex, mutedHex, goldHex, greenHex, redHex
+            )
+        )
+        slides.add(
+            buildIncomeSlide(
+                summary, settings, strings, isRtl, xmlLang,
+                brandHex, lightHex, darkHex, mutedHex, greenHex, redHex
+            )
+        )
+        slides.add(
+            buildBalanceSheetSlide(
+                summary, settings, strings, isRtl, xmlLang,
+                brandHex, lightHex, darkHex, mutedHex, greenHex, redHex
+            )
+        )
 
         if (summary.cashFlowEstimate != null) {
-            slides.add(buildCashFlowSlide(summary, settings, strings, isRtl, xmlLang, brandHex, lightHex, darkHex, mutedHex, greenHex, redHex, ::money))
+            slides.add(
+                buildCashFlowSlide(
+                    summary, settings, strings, isRtl, xmlLang,
+                    brandHex, lightHex, darkHex, mutedHex, greenHex, redHex
+                )
+            )
         }
 
-        // Smart Variance pagination: 8 rows per slide so nothing ever overflows or gets clipped
+        // Smart Variance pagination: 8 rows per slide with 11pt font and generous spacing
         if (summary.hasPreviousPeriod && summary.varianceItems.isNotEmpty()) {
-            val topVariance = summary.varianceItems.take(16) // Keep executive deck focused; full list in PDF
+            val topVariance = summary.varianceItems.take(16)
             val chunks = topVariance.chunked(8)
             chunks.forEachIndexed { idx, chunk ->
-                val partLabel = if (chunks.size > 1) " (${NumberFormatters.localizeDigitsOnly("${idx + 1}/${chunks.size}", settings.numeralSystem)})" else ""
+                val rawPart = "${idx + 1}/${chunks.size}"
+                val partNum = NumberFormatters.localizeDigitsOnly(rawPart, settings.numeralSystem)
+                val partLabel = if (chunks.size > 1) {
+                    " (${if (isRtl) "$LRM$partNum$LRM" else partNum})"
+                } else {
+                    ""
+                }
                 slides.add(
                     buildVarianceSlide(
                         items = chunk,
@@ -91,15 +108,18 @@ object PptxReportExporter {
                         mutedHex = mutedHex,
                         greenHex = greenHex,
                         redHex = redHex,
-                        hasMoreInPdf = summary.varianceItems.size > 16 && idx == chunks.lastIndex,
-                        compact = ::compact,
-                        pct = { v -> pct(v, true) }
+                        hasMoreInPdf = summary.varianceItems.size > 16 && idx == chunks.lastIndex
                     )
                 )
             }
         }
 
-        slides.add(buildAlertsNotesSlide(summary, settings, strings, isRtl, xmlLang, brandHex, lightHex, darkHex, mutedHex, goldHex))
+        slides.add(
+            buildAlertsNotesSlide(
+                summary, settings, strings, isRtl, xmlLang,
+                brandHex, lightHex, darkHex, mutedHex, goldHex
+            )
+        )
 
         val outDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val safeDate = settings.reportDate.replace(Regex("[^0-9A-Za-z_-]"), "_").ifBlank { "presentation" }
@@ -116,7 +136,7 @@ object PptxReportExporter {
             put("_rels/.rels", rootRelsXml())
             put("docProps/core.xml", corePropsXml(settings.reportTitle, settings.companyName, settings.reportDate))
             put("docProps/app.xml", appPropsXml(slides.size))
-            put("ppt/presentation.xml", presentationXml(slides.size))
+            put("ppt/presentation.xml", presentationXml(slides.size, xmlLang))
             put("ppt/_rels/presentation.xml.rels", presentationRelsXml(slides.size))
             put("ppt/theme/theme1.xml", themeXml(brandHex, goldHex))
             put("ppt/slideMasters/slideMaster1.xml", slideMasterXml())
@@ -133,6 +153,27 @@ object PptxReportExporter {
         return file
     }
 
+    private fun isolateNum(raw: String, isRtl: Boolean): String =
+        if (isRtl) "$LRM$raw$LRM" else raw
+
+    private fun moneyParts(value: Double, numerals: NumeralSystem, currency: String, isRtl: Boolean): Pair<String, String> {
+        val core = isolateNum(NumberFormatters.formatMoney(value, numerals, currency = ""), isRtl)
+        return core to currency.trim()
+    }
+
+    private fun compactParts(value: Double, numerals: NumeralSystem, isRtl: Boolean): String =
+        isolateNum(NumberFormatters.formatCompact(value, numerals, currency = ""), isRtl)
+
+    private fun pctText(value: Double?, numerals: NumeralSystem, showSign: Boolean, isRtl: Boolean): String {
+        val raw = NumberFormatters.formatPercent(value, numerals, showSign)
+        return if (raw == "—") raw else isolateNum(raw, isRtl)
+    }
+
+    private fun ratioText(value: Double?, numerals: NumeralSystem, isRtl: Boolean): String {
+        val raw = NumberFormatters.formatRatio(value, numerals)
+        return if (raw == "—") raw else isolateNum(raw, isRtl)
+    }
+
     private fun buildCoverSlide(
         settings: ReportSettings,
         strings: AppStrings,
@@ -143,15 +184,18 @@ object PptxReportExporter {
     ): String {
         val align = if (isRtl) "r" else "l"
         val rtlAttr = if (isRtl) "1" else "0"
+        val textX = MARGIN_X + 350000L
+        val textW = CONTENT_W - 700000L
         val shapes = buildString {
             append(rectShape(2, 0, 0, SLIDE_W, SLIDE_H, brandHex))
             append(rectShape(3, 0, SLIDE_H - 220000L, SLIDE_W, 220000L, goldHex))
             append(rectShape(4, if (isRtl) SLIDE_W - 260000L else 0L, 0, 260000L, SLIDE_H, goldHex))
-            append(textBox(5, 900000, 1950000, 10400000, 1100000, settings.reportTitle, 4000, "FFFFFF", true, align, rtlAttr, xmlLang))
-            append(textBox(6, 900000, 3250000, 10400000, 700000, settings.companyName, 2400, "E6F2EC", true, align, rtlAttr, xmlLang))
-            val dateLine = "${strings.reportDateLabel}: ${NumberFormatters.localizeDigitsOnly(settings.reportDate, settings.numeralSystem)}"
-            append(textBox(7, 900000, 4250000, 10400000, 450000, dateLine, 1600, "CBE2D7", false, align, rtlAttr, xmlLang))
-            append(textBox(8, 900000, 4950000, 10400000, 450000, strings.privacyBadge, 1300, "F5DF9D", true, align, rtlAttr, xmlLang))
+            append(textBox(5, textX, 1950000, textW, 1100000, settings.reportTitle, 4000, "FFFFFF", true, align, rtlAttr, xmlLang))
+            append(textBox(6, textX, 3250000, textW, 700000, settings.companyName, 2400, "E6F2EC", true, align, rtlAttr, xmlLang))
+            val dateVal = isolateNum(NumberFormatters.localizeDigitsOnly(settings.reportDate, settings.numeralSystem), isRtl)
+            val dateLine = "${strings.reportDateLabel}: $dateVal"
+            append(textBox(7, textX, 4250000, textW, 450000, dateLine, 1600, "CBE2D7", false, align, rtlAttr, xmlLang))
+            append(textBox(8, textX, 4950000, textW, 450000, strings.privacyBadge, 1300, "F5DF9D", true, align, rtlAttr, xmlLang))
         }
         return wrapSlide(shapes)
     }
@@ -168,47 +212,62 @@ object PptxReportExporter {
         mutedHex: String,
         goldHex: String,
         greenHex: String,
-        redHex: String,
-        money: (Double) -> String,
-        pct: (Double?) -> String,
-        ratio: (Double?) -> String
+        redHex: String
     ): String {
         val align = if (isRtl) "r" else "l"
         val rtlAttr = if (isRtl) "1" else "0"
+
+        data class KpiCell(val title: String, val num: String, val suffix: String, val accent: String)
+
+        fun moneyKpi(title: String, v: Double, accent: String): KpiCell {
+            val (n, c) = moneyParts(v, settings.numeralSystem, settings.currencyLabel, isRtl)
+            return KpiCell(title, n, c, accent)
+        }
+
         val kpis = listOf(
-            Triple(strings.kpiTotalAssets, money(summary.totalAssets), brandHex),
-            Triple(strings.kpiTotalLiabilities, money(summary.totalLiabilities), darkHex),
-            Triple(strings.kpiEquity, money(summary.totalEquityWithProfit), brandHex),
-            Triple(strings.kpiRevenue, money(summary.revenue), greenHex),
-            Triple(strings.kpiNetProfit, money(summary.netProfit), if (summary.netProfit >= 0) greenHex else redHex),
-            Triple(strings.kpiGrossMargin, pct(summary.grossProfitMargin), brandHex),
-            Triple(strings.kpiNetMargin, pct(summary.netProfitMargin), if ((summary.netProfitMargin ?: 0.0) >= 0) greenHex else redHex),
-            Triple(strings.kpiCurrentRatio, ratio(summary.currentRatio), goldHex),
-            Triple(strings.kpiDebtRatio, pct(summary.debtRatio), darkHex)
+            moneyKpi(strings.kpiTotalAssets, summary.totalAssets, brandHex),
+            moneyKpi(strings.kpiTotalLiabilities, summary.totalLiabilities, darkHex),
+            moneyKpi(strings.kpiEquity, summary.totalEquityWithProfit, brandHex),
+            moneyKpi(strings.kpiRevenue, summary.revenue, greenHex),
+            moneyKpi(strings.kpiNetProfit, summary.netProfit, if (summary.netProfit >= 0) greenHex else redHex),
+            KpiCell(strings.kpiGrossMargin, pctText(summary.grossProfitMargin, settings.numeralSystem, false, isRtl), "", brandHex),
+            KpiCell(strings.kpiNetMargin, pctText(summary.netProfitMargin, settings.numeralSystem, false, isRtl), "", if ((summary.netProfitMargin ?: 0.0) >= 0) greenHex else redHex),
+            KpiCell(strings.kpiCurrentRatio, ratioText(summary.currentRatio, settings.numeralSystem, isRtl), "", goldHex),
+            KpiCell(strings.kpiDebtRatio, pctText(summary.debtRatio, settings.numeralSystem, false, isRtl), "", darkHex)
         )
 
         val shapes = buildString {
             append(slideHeader(strings.kpiSectionTitle, settings.companyName, brandHex, goldHex, mutedHex, isRtl, xmlLang))
-            val startX = 750000L
-            val startY = 1420000L
-            val gapX = 320000L
-            val gapY = 280000L
-            val cardW = 3350000L
-            val cardH = 1350000L
+            val gapX = 280000L
+            val gapY = 260000L
+            val cardW = (CONTENT_W - gapX * 2L) / 3L // 3,544,000 EMU (~3.88 in)
+            val cardH = 1360000L
+            val startY = 1400000L
             var id = 10
-            kpis.forEachIndexed { i, (title, value, accent) ->
+            kpis.forEachIndexed { i, kpi ->
                 val col = i % 3
                 val vCol = if (isRtl) 2 - col else col
                 val row = i / 3
-                val x = startX + vCol * (cardW + gapX)
+                val x = MARGIN_X + vCol * (cardW + gapX)
                 val y = startY + row * (cardH + gapY)
                 append(rectShape(id++, x, y, cardW, cardH, lightHex))
-                append(rectShape(id++, x, y, cardW, 75000L, accent))
-                append(textBox(id++, x + 160000, y + 210000, cardW - 320000, 380000, title, 1250, mutedHex, false, align, rtlAttr, xmlLang))
-                append(textBox(id++, x + 160000, y + 650000, cardW - 320000, 520000, value, 1950, accent, true, align, "0", xmlLang))
+                append(rectShape(id++, x, y, cardW, 75000L, kpi.accent))
+                append(textBox(id++, x + 150000, y + 200000, cardW - 300000, 380000, kpi.title, 1250, mutedHex, false, align, rtlAttr, xmlLang))
+                val valRuns = buildValueRuns(kpi.num, kpi.suffix, 1850, kpi.accent, true, xmlLang)
+                append(runsTextBox(id++, x + 150000, y + 660000, cardW - 300000, 520000, valRuns, align, rtlAttr))
             }
-            val statusMsg = if (summary.isTrialBalanced) strings.tbBalanced else "${strings.tbUnbalanced} (${money(summary.trialBalanceDiff)})"
-            append(textBox(id, 750000, 6180000, 10692000, 420000, statusMsg, 1250, if (summary.isTrialBalanced) greenHex else redHex, true, align, rtlAttr, xmlLang))
+            val statusRuns = if (summary.isTrialBalanced) {
+                listOf(textRun(strings.tbBalanced, 1250, greenHex, true, xmlLang))
+            } else {
+                val (diffNum, diffCur) = moneyParts(summary.trialBalanceDiff, settings.numeralSystem, settings.currencyLabel, isRtl)
+                listOf(
+                    textRun("${strings.tbUnbalanced} (", 1250, redHex, true, xmlLang),
+                    textRun(diffNum, 1250, redHex, true, xmlLang),
+                    if (diffCur.isNotBlank()) textRun(" $diffCur", 1250, redHex, true, xmlLang) else "",
+                    textRun(")", 1250, redHex, true, xmlLang)
+                ).filter { it.isNotEmpty() }
+            }
+            append(runsTextBox(id, MARGIN_X, 6160000, CONTENT_W, 420000, statusRuns, align, rtlAttr))
         }
         return wrapSlide(shapes)
     }
@@ -224,21 +283,26 @@ object PptxReportExporter {
         darkHex: String,
         mutedHex: String,
         greenHex: String,
-        redHex: String,
-        money: (Double) -> String
+        redHex: String
     ): String {
+        fun row(label: String, amount: Double, color: String): StatementRow {
+            val (n, c) = moneyParts(amount, settings.numeralSystem, settings.currencyLabel, isRtl)
+            return StatementRow(label, n, c, color)
+        }
+        val grossLabel = "${strings.grossProfit} (${pctText(summary.grossProfitMargin, settings.numeralSystem, false, isRtl)})"
+        val netLabel = "${strings.netProfitLine} (${pctText(summary.netProfitMargin, settings.numeralSystem, false, isRtl)})"
         val rows = listOf(
-            Triple(AccountCategory.REVENUE.label(settings.language), money(summary.revenue), darkHex),
-            Triple(AccountCategory.COST_OF_SALES.label(settings.language), money(-summary.costOfSales), redHex),
-            Triple(strings.grossProfit, money(summary.grossProfit), brandHex),
-            Triple(AccountCategory.OPERATING_EXPENSES.label(settings.language), money(-summary.operatingExpenses), redHex),
-            Triple(strings.operatingProfit, money(summary.operatingProfit), darkHex),
-            Triple(AccountCategory.OTHER_EXPENSES.label(settings.language), money(-summary.otherExpenses), redHex),
-            Triple(strings.netProfitLine, money(summary.netProfit), if (summary.netProfit >= 0) greenHex else redHex)
+            row(AccountCategory.REVENUE.label(settings.language), summary.revenue, darkHex),
+            row(AccountCategory.COST_OF_SALES.label(settings.language), -summary.costOfSales, redHex),
+            row(grossLabel, summary.grossProfit, brandHex),
+            row(AccountCategory.OPERATING_EXPENSES.label(settings.language), -summary.operatingExpenses, redHex),
+            row(strings.operatingProfit, summary.operatingProfit, darkHex),
+            row(AccountCategory.OTHER_EXPENSES.label(settings.language), -summary.otherExpenses, redHex),
+            row(netLabel, summary.netProfit, if (summary.netProfit >= 0) greenHex else redHex)
         )
         val shapes = buildString {
             append(slideHeader(strings.tabIncomeStatement, settings.companyName, brandHex, "C4962C", mutedHex, isRtl, xmlLang))
-            append(simpleTwoColTable(10, 800000, 1500000, 10592000, 560000, strings.accountCol, strings.totalLine, rows, isRtl, xmlLang, brandHex, lightHex, darkHex))
+            append(simpleTwoColTable(10, MARGIN_X, 1460000, CONTENT_W, 550000, strings.accountCol, strings.totalLine, rows, isRtl, xmlLang, brandHex, lightHex, darkHex))
         }
         return wrapSlide(shapes)
     }
@@ -254,28 +318,40 @@ object PptxReportExporter {
         darkHex: String,
         mutedHex: String,
         greenHex: String,
-        redHex: String,
-        money: (Double) -> String
+        redHex: String
     ): String {
+        fun row(label: String, amount: Double, color: String): StatementRow {
+            val (n, c) = moneyParts(amount, settings.numeralSystem, settings.currencyLabel, isRtl)
+            return StatementRow(label, n, c, color)
+        }
         val rows = listOf(
-            Triple(AccountCategory.CURRENT_ASSETS.label(settings.language), money(summary.currentAssets), darkHex),
-            Triple(AccountCategory.NON_CURRENT_ASSETS.label(settings.language), money(summary.nonCurrentAssets), darkHex),
-            Triple(strings.kpiTotalAssets, money(summary.totalAssets), brandHex),
-            Triple(AccountCategory.CURRENT_LIABILITIES.label(settings.language), money(summary.currentLiabilities), darkHex),
-            Triple(AccountCategory.NON_CURRENT_LIABILITIES.label(settings.language), money(summary.nonCurrentLiabilities), darkHex),
-            Triple(strings.kpiTotalLiabilities, money(summary.totalLiabilities), darkHex),
-            Triple(AccountCategory.EQUITY.label(settings.language), money(summary.baseEquity), darkHex),
-            Triple(strings.currentPeriodNetProfit, money(summary.netProfit), if (summary.netProfit >= 0) greenHex else redHex),
-            Triple(strings.totalLiabEquity, money(summary.totalLiabilitiesAndEquity), brandHex)
+            row(AccountCategory.CURRENT_ASSETS.label(settings.language), summary.currentAssets, darkHex),
+            row(AccountCategory.NON_CURRENT_ASSETS.label(settings.language), summary.nonCurrentAssets, darkHex),
+            row(strings.kpiTotalAssets, summary.totalAssets, brandHex),
+            row(AccountCategory.CURRENT_LIABILITIES.label(settings.language), summary.currentLiabilities, darkHex),
+            row(AccountCategory.NON_CURRENT_LIABILITIES.label(settings.language), summary.nonCurrentLiabilities, darkHex),
+            row(strings.kpiTotalLiabilities, summary.totalLiabilities, darkHex),
+            row(AccountCategory.EQUITY.label(settings.language), summary.baseEquity, darkHex),
+            row(strings.currentPeriodNetProfit, summary.netProfit, if (summary.netProfit >= 0) greenHex else redHex),
+            row(strings.totalLiabEquity, summary.totalLiabilitiesAndEquity, brandHex)
         )
         val align = if (isRtl) "r" else "l"
         val rtlAttr = if (isRtl) "1" else "0"
         val shapes = buildString {
             append(slideHeader(strings.tabBalanceSheet, settings.companyName, brandHex, "C4962C", mutedHex, isRtl, xmlLang))
-            append(simpleTwoColTable(10, 800000, 1340000, 10592000, 460000, strings.accountCol, strings.totalLine, rows, isRtl, xmlLang, brandHex, lightHex, darkHex))
-            val checkMsg = if (summary.isBalanceSheetBalanced) strings.bsBalanced else "${strings.bsUnbalanced}: ${money(summary.balanceSheetDiff)}"
-            // FIXED: x = 800000, y = 6120000 (previously swapped!)
-            append(textBox(20, 800000, 6120000, 10592000, 440000, checkMsg, 1250, if (summary.isBalanceSheetBalanced) greenHex else redHex, true, align, rtlAttr, xmlLang))
+            // Header + 9 rows = 10 rows * 440,000 = 4,400,000 -> ends at y = 5,720,000
+            append(simpleTwoColTable(10, MARGIN_X, 1320000, CONTENT_W, 440000, strings.accountCol, strings.totalLine, rows, isRtl, xmlLang, brandHex, lightHex, darkHex))
+            val checkRuns = if (summary.isBalanceSheetBalanced) {
+                listOf(textRun(strings.bsBalanced, 1250, greenHex, true, xmlLang))
+            } else {
+                val (diffNum, diffCur) = moneyParts(summary.balanceSheetDiff, settings.numeralSystem, settings.currencyLabel, isRtl)
+                listOf(
+                    textRun("${strings.bsUnbalanced}: ", 1250, redHex, true, xmlLang),
+                    textRun(diffNum, 1250, redHex, true, xmlLang),
+                    if (diffCur.isNotBlank()) textRun(" $diffCur", 1250, redHex, true, xmlLang) else ""
+                ).filter { it.isNotEmpty() }
+            }
+            append(runsTextBox(20, MARGIN_X, 6020000, CONTENT_W, 440000, checkRuns, align, rtlAttr))
         }
         return wrapSlide(shapes)
     }
@@ -291,32 +367,36 @@ object PptxReportExporter {
         darkHex: String,
         mutedHex: String,
         greenHex: String,
-        redHex: String,
-        money: (Double) -> String
+        redHex: String
     ): String {
         val cf = summary.cashFlowEstimate ?: return wrapSlide("")
+        fun row(label: String, amount: Double, color: String): StatementRow {
+            val (n, c) = moneyParts(amount, settings.numeralSystem, settings.currencyLabel, isRtl)
+            return StatementRow(label, n, c, color)
+        }
+        val cfRows = listOf(
+            row(strings.cfOperating, cf.operatingCashFlow, if (cf.operatingCashFlow >= 0) greenHex else redHex),
+            row(strings.cfInvesting, cf.investingCashFlow, if (cf.investingCashFlow >= 0) greenHex else redHex),
+            row(strings.cfFinancing, cf.financingCashFlow, if (cf.financingCashFlow >= 0) greenHex else redHex),
+            row(strings.cfNetChange, cf.netCashChange, brandHex),
+            row(strings.cfOpening, cf.openingCash, darkHex),
+            row(strings.cfEstClosing, cf.estimatedClosingCash, darkHex),
+            row(strings.cfActualClosing, cf.actualClosingCash, greenHex)
+        )
         val align = if (isRtl) "r" else "l"
         val rtlAttr = if (isRtl) "1" else "0"
-        val cfRows = listOf(
-            Triple(strings.cfOperating, money(cf.operatingCashFlow), if (cf.operatingCashFlow >= 0) greenHex else redHex),
-            Triple(strings.cfInvesting, money(cf.investingCashFlow), if (cf.investingCashFlow >= 0) greenHex else redHex),
-            Triple(strings.cfFinancing, money(cf.financingCashFlow), if (cf.financingCashFlow >= 0) greenHex else redHex),
-            Triple(strings.cfNetChange, money(cf.netCashChange), brandHex),
-            Triple(strings.cfOpening, money(cf.openingCash), darkHex),
-            Triple(strings.cfEstClosing, money(cf.estimatedClosingCash), darkHex),
-            Triple(strings.cfActualClosing, money(cf.actualClosingCash), greenHex)
-        )
         val shapes = buildString {
             append(slideHeader("${strings.tabCashFlow} — ${strings.cfEstimatedBadge}", settings.companyName, brandHex, "C4962C", mutedHex, isRtl, xmlLang))
-            append(simpleTwoColTable(10, 800000, 1450000, 10592000, 520000, strings.accountCol, strings.totalLine, cfRows, isRtl, xmlLang, brandHex, lightHex, darkHex))
-            append(rectShape(14, 800000, 5860000, 10592000, 620000, "FBF3DF"))
-            append(textBox(15, 980000, 5970000, 10200000, 420000, strings.cfDisclaimer, 1150, "7A5A0F", false, align, rtlAttr, xmlLang))
+            // Header + 7 rows = 8 rows * 490,000 = 3,920,000 -> ends at y = 5,280,000
+            append(simpleTwoColTable(10, MARGIN_X, 1360000, CONTENT_W, 490000, strings.accountCol, strings.totalLine, cfRows, isRtl, xmlLang, brandHex, lightHex, darkHex))
+            append(rectShape(14, MARGIN_X, 5780000, CONTENT_W, 640000, "FBF3DF"))
+            append(textBox(15, MARGIN_X + 180000, 5880000, CONTENT_W - 360000, 440000, strings.cfDisclaimer, 1100, "7A5A0F", false, align, rtlAttr, xmlLang))
         }
         return wrapSlide(shapes)
     }
 
     private fun buildVarianceSlide(
-        items: List<com.example.model.VarianceItem>,
+        items: List<VarianceItem>,
         title: String,
         settings: ReportSettings,
         strings: AppStrings,
@@ -328,25 +408,23 @@ object PptxReportExporter {
         mutedHex: String,
         greenHex: String,
         redHex: String,
-        hasMoreInPdf: Boolean,
-        compact: (Double) -> String,
-        pct: (Double?) -> String
+        hasMoreInPdf: Boolean
     ): String {
         val align = if (isRtl) "r" else "l"
         val rtlAttr = if (isRtl) "1" else "0"
-        val totalW = 10592000L
-        val rowH = 500000L
+        val cellSize = 1100 // 11pt across variance table so nothing clips on mobile viewers
+        val rowH = 450000L
         val totalH = rowH * (items.size + 1)
-        val wAccount = 4892000L
-        val wCurr = 1800000L
-        val wPrev = 1800000L
-        val wChange = 2100000L
 
-        val gridCols = if (isRtl) {
-            """<a:gridCol w="$wChange"/><a:gridCol w="$wPrev"/><a:gridCol w="$wCurr"/><a:gridCol w="$wAccount"/>"""
-        } else {
-            """<a:gridCol w="$wAccount"/><a:gridCol w="$wCurr"/><a:gridCol w="$wPrev"/><a:gridCol w="$wChange"/>"""
-        }
+        // Column widths sum EXACTLY to CONTENT_W (11,192,000 EMU = 12.24 in)
+        val wAccount = 4692000L // 5.13 in
+        val wCurr = 1950000L    // 2.13 in
+        val wPrev = 1950000L    // 2.13 in
+        val wChange = 2600000L  // 2.84 in
+
+        // OOXML spec (ECMA-376 §21.1.3.15): When <a:tblPr rtl="1"> is set,
+        // col 0 is rendered on the RIGHT edge. Keep columns in logical order (NO double reversal!).
+        val gridCols = """<a:gridCol w="$wAccount"/><a:gridCol w="$wCurr"/><a:gridCol w="$wPrev"/><a:gridCol w="$wChange"/>"""
 
         val sb = StringBuilder()
         sb.append(slideHeader(title, settings.companyName, brandHex, "C4962C", mutedHex, isRtl, xmlLang))
@@ -357,7 +435,7 @@ object PptxReportExporter {
                 <p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>
                 <p:nvPr/>
               </p:nvGraphicFramePr>
-              <p:xfrm><a:off x="800000" y="1420000"/><a:ext cx="$totalW" cy="$totalH"/></p:xfrm>
+              <p:xfrm><a:off x="$MARGIN_X" y="1360000"/><a:ext cx="$CONTENT_W" cy="$totalH"/></p:xfrm>
               <a:graphic>
                 <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">
                   <a:tbl>
@@ -365,47 +443,48 @@ object PptxReportExporter {
                     <a:tblGrid>$gridCols</a:tblGrid>"""
         )
 
+        // Header row (logical order: Account, Current, Previous, Change %)
         sb.append("""<a:tr h="$rowH">""")
-        if (isRtl) {
-            sb.append(tableCell("${strings.changeCol} (%)", brandHex, "FFFFFF", true, "ctr", "1", xmlLang, 1150))
-            sb.append(tableCell(strings.previousPeriod, brandHex, "FFFFFF", true, "ctr", "1", xmlLang, 1150))
-            sb.append(tableCell(strings.currentPeriod, brandHex, "FFFFFF", true, "ctr", "1", xmlLang, 1150))
-            sb.append(tableCell(strings.accountCol, brandHex, "FFFFFF", true, "r", "1", xmlLang, 1150))
-        } else {
-            sb.append(tableCell(strings.accountCol, brandHex, "FFFFFF", true, "l", "0", xmlLang, 1150))
-            sb.append(tableCell(strings.currentPeriod, brandHex, "FFFFFF", true, "ctr", "0", xmlLang, 1150))
-            sb.append(tableCell(strings.previousPeriod, brandHex, "FFFFFF", true, "ctr", "0", xmlLang, 1150))
-            sb.append(tableCell("${strings.changeCol} (%)", brandHex, "FFFFFF", true, "ctr", "0", xmlLang, 1150))
-        }
+        sb.append(tableCell(strings.accountCol, brandHex, "FFFFFF", true, align, rtlAttr, xmlLang, cellSize, tight = true))
+        sb.append(tableCell(strings.currentPeriod, brandHex, "FFFFFF", true, align, rtlAttr, xmlLang, cellSize, tight = true))
+        sb.append(tableCell(strings.previousPeriod, brandHex, "FFFFFF", true, align, rtlAttr, xmlLang, cellSize, tight = true))
+        sb.append(tableCell("${strings.changeCol} (%)", brandHex, "FFFFFF", true, align, rtlAttr, xmlLang, cellSize, tight = true))
         sb.append("</a:tr>")
 
         items.forEachIndexed { idx, item ->
             val bg = if (idx % 2 == 1) lightHex else "FFFFFF"
             val chColor = if (item.changeAmount >= 0) greenHex else redHex
-            val changeTxt = "${compact(item.changeAmount)} (${pct(item.changePercent)})"
+            val currTxt = compactParts(item.currentAmount, settings.numeralSystem, isRtl)
+            val prevTxt = compactParts(item.previousAmount, settings.numeralSystem, isRtl)
+            val chNum = compactParts(item.changeAmount, settings.numeralSystem, isRtl)
+            val chPct = pctText(item.changePercent, settings.numeralSystem, true, isRtl)
+            val codeTxt = isolateNum(NumberFormatters.localizeDigitsOnly(item.code, settings.numeralSystem), isRtl)
+            val accLabel = "$codeTxt - ${item.name}"
+
+            val changeRuns = listOf(
+                textRun(chNum, cellSize, chColor, true, xmlLang),
+                textRun(" (", cellSize, chColor, true, xmlLang),
+                textRun(chPct, cellSize, chColor, true, xmlLang),
+                textRun(")", cellSize, chColor, true, xmlLang)
+            )
+
             sb.append("""<a:tr h="$rowH">""")
-            if (isRtl) {
-                sb.append(tableCell(changeTxt, bg, chColor, true, "ctr", "0", xmlLang, 1050))
-                sb.append(tableCell(compact(item.previousAmount), bg, mutedHex, false, "ctr", "0", xmlLang, 1100))
-                sb.append(tableCell(compact(item.currentAmount), bg, darkHex, true, "ctr", "0", xmlLang, 1100))
-                sb.append(tableCell("${item.code} - ${item.name}", bg, darkHex, false, "r", "1", xmlLang, 1100))
-            } else {
-                sb.append(tableCell("${item.code} - ${item.name}", bg, darkHex, false, "l", "0", xmlLang, 1100))
-                sb.append(tableCell(compact(item.currentAmount), bg, darkHex, true, "ctr", "0", xmlLang, 1100))
-                sb.append(tableCell(compact(item.previousAmount), bg, mutedHex, false, "ctr", "0", xmlLang, 1100))
-                sb.append(tableCell(changeTxt, bg, chColor, true, "ctr", "0", xmlLang, 1050))
-            }
+            sb.append(tableCell(accLabel, bg, darkHex, false, align, rtlAttr, xmlLang, cellSize, tight = true))
+            sb.append(tableCell(currTxt, bg, darkHex, true, align, rtlAttr, xmlLang, cellSize, tight = true))
+            sb.append(tableCell(prevTxt, bg, mutedHex, false, align, rtlAttr, xmlLang, cellSize, tight = true))
+            sb.append(runsTableCell(changeRuns, bg, align, rtlAttr, tight = true))
             sb.append("</a:tr>")
         }
         sb.append("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>")
 
         if (hasMoreInPdf) {
             val note = if (isRtl) {
-                "ملاحظة: يتم عرض أبرز 16 بنداً هنا؛ التفاصيل الكاملة متوفرة في تقرير PDF."
+                "ملاحظة: يتم عرض أبرز ${isolateNum(NumberFormatters.localizeDigitsOnly("16", settings.numeralSystem), true)} بنداً هنا؛ التفاصيل الكاملة متوفرة في تقرير PDF."
             } else {
                 "Note: Showing top 16 accounts by absolute variance. See full list in PDF report."
             }
-            sb.append(textBox(20, 800000, 6160000, 10592000, 420000, note, 1100, mutedHex, false, align, rtlAttr, xmlLang))
+            // Table ends at 1,360,000 + 9 * 450,000 = 5,410,000 -> note safely at 5,980,000 (ends 6,440,000 < 6,858,000)
+            sb.append(textBox(20, MARGIN_X, 5980000, CONTENT_W, 460000, note, 1100, mutedHex, false, align, rtlAttr, xmlLang))
         }
 
         return wrapSlide(sb.toString())
@@ -427,11 +506,11 @@ object PptxReportExporter {
         val rtlAttr = if (isRtl) "1" else "0"
         val shapes = buildString {
             append(slideHeader(strings.alertsTitle, settings.companyName, brandHex, goldHex, mutedHex, isRtl, xmlLang))
-            var y = 1420000L
+            var y = 1380000L
             var id = 10
             if (summary.alerts.isEmpty()) {
-                append(rectShape(id++, 800000, y, 10592000, 800000, lightHex))
-                append(textBox(id++, 1050000, y + 200000, 10100000, 450000, strings.alertsNone, 1600, "157347", true, align, rtlAttr, xmlLang))
+                append(rectShape(id++, MARGIN_X, y, CONTENT_W, 800000, lightHex))
+                append(textBox(id++, MARGIN_X + 220000, y + 200000, CONTENT_W - 440000, 450000, strings.alertsNone, 1600, "157347", true, align, rtlAttr, xmlLang))
             } else {
                 summary.alerts.take(5).forEach { alert ->
                     val accent = when (alert.severity) {
@@ -439,15 +518,16 @@ object PptxReportExporter {
                         AlertSeverity.WARNING -> "B76E00"
                         AlertSeverity.INFO -> "175CD3"
                     }
-                    append(rectShape(id++, 800000, y, 10592000, 740000, lightHex))
-                    append(rectShape(id++, if (isRtl) 11310000L else 800000L, y, 82000L, 740000, accent))
-                    append(textBox(id++, 1020000, y + 90000, 10100000, 270000, alert.title(settings.language), 1300, accent, true, align, rtlAttr, xmlLang))
-                    append(textBox(id++, 1020000, y + 365000, 10100000, 310000, alert.message(settings.language), 1080, darkHex, false, align, rtlAttr, xmlLang))
-                    y += 840000L
+                    append(rectShape(id++, MARGIN_X, y, CONTENT_W, 740000, lightHex))
+                    val barX = if (isRtl) MARGIN_X + CONTENT_W - 82000L else MARGIN_X
+                    append(rectShape(id++, barX, y, 82000L, 740000, accent))
+                    append(textBox(id++, MARGIN_X + 200000, y + 85000, CONTENT_W - 400000, 270000, alert.title(settings.language), 1280, accent, true, align, rtlAttr, xmlLang))
+                    append(textBox(id++, MARGIN_X + 200000, y + 360000, CONTENT_W - 400000, 320000, alert.message(settings.language), 1080, darkHex, false, align, rtlAttr, xmlLang))
+                    y += 830000L
                 }
             }
-            append(rectShape(id++, 800000, 5860000, 10592000, 650000, "FBF3DF"))
-            append(textBox(id, 1000000, 5970000, 10192000, 440000, strings.pptxFontNote, 1100, "7A5A0F", true, align, rtlAttr, xmlLang))
+            append(rectShape(id++, MARGIN_X, 5780000, CONTENT_W, 650000, "FBF3DF"))
+            append(textBox(id, MARGIN_X + 200000, 5880000, CONTENT_W - 400000, 450000, strings.pptxFontNote, 1100, "7A5A0F", true, align, rtlAttr, xmlLang))
         }
         return wrapSlide(shapes)
     }
@@ -464,14 +544,25 @@ object PptxReportExporter {
         val align = if (isRtl) "r" else "l"
         val oppAlign = if (isRtl) "l" else "r"
         val rtlAttr = if (isRtl) "1" else "0"
+        val titleW = 7900000L
+        val companyW = 3000000L
+        val titleX = if (isRtl) MARGIN_X + CONTENT_W - titleW else MARGIN_X
+        val companyX = if (isRtl) MARGIN_X else MARGIN_X + CONTENT_W - companyW
         return buildString {
             append(rectShape(2, 0, 0, SLIDE_W, 130000L, brandHex))
             append(rectShape(3, 0, 130000L, SLIDE_W, 38000L, goldHex))
-            append(textBox(4, if (isRtl) 3800000 else 750000, 380000, 7600000, 600000, title, 2400, brandHex, true, align, rtlAttr, xmlLang))
-            append(textBox(5, if (isRtl) 750000 else 8600000, 470000, 2900000, 420000, company, 1200, mutedHex, false, oppAlign, rtlAttr, xmlLang))
-            append(rectShape(6, 750000, 1060000, 10692000, 18000L, "DCE2DA"))
+            append(textBox(4, titleX, 360000, titleW, 600000, title, 2300, brandHex, true, align, rtlAttr, xmlLang))
+            append(textBox(5, companyX, 460000, companyW, 420000, company, 1200, mutedHex, false, oppAlign, rtlAttr, xmlLang))
+            append(rectShape(6, MARGIN_X, 1050000, CONTENT_W, 18000L, "DCE2DA"))
         }
     }
+
+    private data class StatementRow(
+        val label: String,
+        val numText: String,
+        val currencyText: String,
+        val valueColor: String
+    )
 
     private fun simpleTwoColTable(
         id: Int,
@@ -481,7 +572,7 @@ object PptxReportExporter {
         rowH: Long,
         colHeaderLabel: String,
         colHeaderValue: String,
-        rows: List<Triple<String, String, String>>,
+        rows: List<StatementRow>,
         isRtl: Boolean,
         xmlLang: String,
         brandHex: String,
@@ -489,14 +580,14 @@ object PptxReportExporter {
         darkHex: String
     ): String {
         val totalH = rowH * (rows.size + 1)
-        val labelW = (w * 0.65).toLong()
+        val labelW = (w * 0.64).toLong()
         val valW = w - labelW
-        val gridCols = if (isRtl) {
-            """<a:gridCol w="$valW"/><a:gridCol w="$labelW"/>"""
-        } else {
-            """<a:gridCol w="$labelW"/><a:gridCol w="$valW"/>"""
-        }
         val rtlAttr = if (isRtl) "1" else "0"
+        val align = if (isRtl) "r" else "l"
+
+        // OOXML spec: With rtl="1", col 0 appears on the RIGHT edge. Keep logical order (no double reversal).
+        val gridCols = """<a:gridCol w="$labelW"/><a:gridCol w="$valW"/>"""
+
         val sb = StringBuilder()
         sb.append(
             """<p:graphicFrame>
@@ -514,29 +605,53 @@ object PptxReportExporter {
         )
 
         sb.append("""<a:tr h="$rowH">""")
-        if (isRtl) {
-            sb.append(tableCell(colHeaderValue, brandHex, "FFFFFF", true, "l", rtlAttr, xmlLang))
-            sb.append(tableCell(colHeaderLabel, brandHex, "FFFFFF", true, "r", rtlAttr, xmlLang))
-        } else {
-            sb.append(tableCell(colHeaderLabel, brandHex, "FFFFFF", true, "l", rtlAttr, xmlLang))
-            sb.append(tableCell(colHeaderValue, brandHex, "FFFFFF", true, "r", rtlAttr, xmlLang))
-        }
+        sb.append(tableCell(colHeaderLabel, brandHex, "FFFFFF", true, align, rtlAttr, xmlLang, 1250))
+        sb.append(tableCell(colHeaderValue, brandHex, "FFFFFF", true, align, rtlAttr, xmlLang, 1250))
         sb.append("</a:tr>")
 
-        rows.forEachIndexed { idx, (label, value, valueColor) ->
+        rows.forEachIndexed { idx, row ->
             val bg = if (idx % 2 == 1) lightHex else "FFFFFF"
+            val valRuns = buildValueRuns(row.numText, row.currencyText, 1250, row.valueColor, true, xmlLang)
             sb.append("""<a:tr h="$rowH">""")
-            if (isRtl) {
-                sb.append(tableCell(value, bg, valueColor, true, "l", "0", xmlLang))
-                sb.append(tableCell(label, bg, darkHex, false, "r", rtlAttr, xmlLang))
-            } else {
-                sb.append(tableCell(label, bg, darkHex, false, "l", rtlAttr, xmlLang))
-                sb.append(tableCell(value, bg, valueColor, true, "r", "0", xmlLang))
-            }
+            sb.append(tableCell(row.label, bg, darkHex, false, align, rtlAttr, xmlLang, 1250))
+            sb.append(runsTableCell(valRuns, bg, align, rtlAttr))
             sb.append("</a:tr>")
         }
         sb.append("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>")
         return sb.toString()
+    }
+
+    private fun buildValueRuns(
+        numText: String,
+        currencyText: String,
+        sizeHundredths: Int,
+        colorHex: String,
+        bold: Boolean,
+        xmlLang: String
+    ): List<String> = buildList {
+        add(textRun(numText, sizeHundredths, colorHex, bold, xmlLang))
+        if (currencyText.isNotBlank()) {
+            add(textRun(" $currencyText", sizeHundredths, colorHex, bold, xmlLang))
+        }
+    }
+
+    private fun textRun(
+        text: String,
+        sizeHundredths: Int,
+        colorHex: String,
+        bold: Boolean,
+        xmlLang: String
+    ): String {
+        val bAttr = if (bold) "1" else "0"
+        return """<a:r>
+                <a:rPr lang="$xmlLang" sz="$sizeHundredths" b="$bAttr" dirty="0">
+                  <a:solidFill><a:srgbClr val="$colorHex"/></a:solidFill>
+                  <a:latin typeface="$FONT_AR"/>
+                  <a:ea typeface="$FONT_AR"/>
+                  <a:cs typeface="$FONT_AR"/>
+                </a:rPr>
+                <a:t>${xmlEsc(text)}</a:t>
+              </a:r>"""
     }
 
     private fun tableCell(
@@ -547,25 +662,35 @@ object PptxReportExporter {
         align: String,
         rtlAttr: String,
         xmlLang: String,
-        fontSizeHundredths: Int = 1250
+        fontSizeHundredths: Int = 1250,
+        tight: Boolean = false
+    ): String = runsTableCell(
+        runs = listOf(textRun(text, fontSizeHundredths, fgHex, bold, xmlLang)),
+        bgHex = bgHex,
+        align = align,
+        rtlAttr = rtlAttr,
+        tight = tight
+    )
+
+    private fun runsTableCell(
+        runs: List<String>,
+        bgHex: String,
+        align: String,
+        rtlAttr: String,
+        tight: Boolean = false
     ): String {
-        val bAttr = if (bold) "1" else "0"
+        val marLR = if (tight) 72000 else 100000
+        val marTB = if (tight) 36000 else 48000
         return """<a:tc>
           <a:txBody>
             <a:bodyPr/>
             <a:lstStyle/>
             <a:p>
               <a:pPr algn="$align" rtl="$rtlAttr"/>
-              <a:r>
-                <a:rPr lang="$xmlLang" sz="$fontSizeHundredths" b="$bAttr" dirty="0">
-                  <a:solidFill><a:srgbClr val="$fgHex"/></a:solidFill>
-                  <a:latin typeface="Arial"/><a:cs typeface="Arial"/>
-                </a:rPr>
-                <a:t>${xmlEsc(text)}</a:t>
-              </a:r>
+              ${runs.joinToString("")}
             </a:p>
           </a:txBody>
-          <a:tcPr marL="100000" marR="100000" marT="50000" marB="50000" anchor="ctr">
+          <a:tcPr marL="$marLR" marR="$marLR" marT="$marTB" marB="$marTB" anchor="ctr">
             <a:lnL w="6350"><a:solidFill><a:srgbClr val="DCE2DA"/></a:solidFill></a:lnL>
             <a:lnR w="6350"><a:solidFill><a:srgbClr val="DCE2DA"/></a:solidFill></a:lnR>
             <a:lnT w="6350"><a:solidFill><a:srgbClr val="DCE2DA"/></a:solidFill></a:lnT>
@@ -604,20 +729,34 @@ object PptxReportExporter {
         rtlAttr: String,
         xmlLang: String
     ): String {
-        val bAttr = if (bold) "1" else "0"
         val paragraphs = text.split("\n").joinToString("") { line ->
             """<a:p>
               <a:pPr algn="$align" rtl="$rtlAttr"/>
-              <a:r>
-                <a:rPr lang="$xmlLang" sz="$sizeHundredths" b="$bAttr" dirty="0">
-                  <a:solidFill><a:srgbClr val="$colorHex"/></a:solidFill>
-                  <a:latin typeface="Arial"/><a:cs typeface="Arial"/>
-                </a:rPr>
-                <a:t>${xmlEsc(line)}</a:t>
-              </a:r>
+              ${textRun(line, sizeHundredths, colorHex, bold, xmlLang)}
             </a:p>"""
         }
-        return """<p:sp>
+        return wrapTextBox(id, x, y, w, h, paragraphs)
+    }
+
+    private fun runsTextBox(
+        id: Int,
+        x: Long,
+        y: Long,
+        w: Long,
+        h: Long,
+        runs: List<String>,
+        align: String,
+        rtlAttr: String
+    ): String {
+        val paragraph = """<a:p>
+              <a:pPr algn="$align" rtl="$rtlAttr"/>
+              ${runs.joinToString("")}
+            </a:p>"""
+        return wrapTextBox(id, x, y, w, h, paragraph)
+    }
+
+    private fun wrapTextBox(id: Int, x: Long, y: Long, w: Long, h: Long, paragraphs: String): String =
+        """<p:sp>
           <p:nvSpPr>
             <p:cNvPr id="$id" name="Text$id"/>
             <p:cNvSpPr txBox="1"/>
@@ -634,7 +773,6 @@ object PptxReportExporter {
             $paragraphs
           </p:txBody>
         </p:sp>"""
-    }
 
     private fun wrapSlide(spTreeContent: String): String =
         """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -697,7 +835,7 @@ object PptxReportExporter {
   <PresentationFormat>On-screen Show (16:9)</PresentationFormat>
 </Properties>"""
 
-    private fun presentationXml(slideCount: Int): String = buildString {
+    private fun presentationXml(slideCount: Int, xmlLang: String): String = buildString {
         append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
         append("""<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">""")
         append("""<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>""")
@@ -708,7 +846,7 @@ object PptxReportExporter {
         append("""</p:sldIdLst>""")
         append("""<p:sldSz cx="$SLIDE_W" cy="$SLIDE_H"/>""")
         append("""<p:notesSz cx="6858000" cy="9144000"/>""")
-        append("""<p:defaultTextStyle><a:defPPr><a:defRPr lang="ar-SA"/></a:defPPr></p:defaultTextStyle>""")
+        append("""<p:defaultTextStyle><a:defPPr><a:defRPr lang="$xmlLang"><a:latin typeface="$FONT_AR"/><a:ea typeface="$FONT_AR"/><a:cs typeface="$FONT_AR"/></a:defRPr></a:defPPr></p:defaultTextStyle>""")
         append("</p:presentation>")
     }
 
@@ -770,8 +908,8 @@ object PptxReportExporter {
       <a:hlink><a:srgbClr val="$brandHex"/></a:hlink><a:folHlink><a:srgbClr val="4B5C54"/></a:folHlink>
     </a:clrScheme>
     <a:fontScheme name="MizanFonts">
-      <a:majorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface="Arial"/></a:majorFont>
-      <a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface="Arial"/></a:minorFont>
+      <a:majorFont><a:latin typeface="$FONT_AR"/><a:ea typeface="$FONT_AR"/><a:cs typeface="$FONT_AR"/></a:majorFont>
+      <a:minorFont><a:latin typeface="$FONT_AR"/><a:ea typeface="$FONT_AR"/><a:cs typeface="$FONT_AR"/></a:minorFont>
     </a:fontScheme>
     <a:fmtScheme name="MizanFmt">
       <a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>

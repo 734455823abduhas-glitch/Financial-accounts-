@@ -133,4 +133,28 @@ class AccountingEngineTest {
         assertEquals("—", NumberFormatters.formatPercent(null, NumeralSystem.WESTERN))
         assertEquals("—", NumberFormatters.formatRatio(null, NumeralSystem.ARABIC_INDIC))
     }
+
+    @Test
+    fun contraAssetAccounts_doNotTriggerReversedBalanceAlert() {
+        val rows = listOf(
+            TrialBalanceRow("1", "1201", "المباني والمعدات", 500_000.0, 0.0, category = AccountCategory.NON_CURRENT_ASSETS),
+            TrialBalanceRow("2", "1202", "مجمع إهلاك المعدات", 0.0, 120_000.0, category = AccountCategory.NON_CURRENT_ASSETS),
+            TrialBalanceRow("3", "1203", "مجمّع الإهلاك المتراكم للمباني", 0.0, 80_000.0, category = AccountCategory.NON_CURRENT_ASSETS),
+            TrialBalanceRow("4", "1204", "Accumulated Depreciation - Vehicles", 0.0, 45_000.0, category = AccountCategory.NON_CURRENT_ASSETS),
+            TrialBalanceRow("5", "1205", "مجمع إطفاء أصول غير ملموسة", 0.0, 15_000.0, category = AccountCategory.NON_CURRENT_ASSETS),
+            TrialBalanceRow("6", "CONTRA-1", "Contra Asset - Equipment", 0.0, 10_000.0, category = AccountCategory.NON_CURRENT_ASSETS),
+            // Regular non-contra asset with unexpected credit balance must STILL raise alert
+            TrialBalanceRow("7", "1209", "معدات مكتبية", 0.0, 5_000.0, category = AccountCategory.NON_CURRENT_ASSETS),
+            TrialBalanceRow("8", "3101", "رأس المال", 0.0, 225_000.0, category = AccountCategory.EQUITY)
+        )
+        val summary = AccountingEngine.analyze(rows)
+
+        assertTrue("Trial balance balanced", summary.isTrialBalanced)
+        assertNull("Accumulated depreciation Arabic must be ignored", summary.alerts.find { it.id == "reversed_1202" })
+        assertNull("Accumulated depreciation with shadda must be ignored", summary.alerts.find { it.id == "reversed_1203" })
+        assertNull("Accumulated depreciation English must be ignored", summary.alerts.find { it.id == "reversed_1204" })
+        assertNull("Accumulated amortization Arabic must be ignored", summary.alerts.find { it.id == "reversed_1205" })
+        assertNull("Contra Asset label/code must be ignored", summary.alerts.find { it.id == "reversed_CONTRA-1" })
+        assertNotNull("Regular reversed asset must still trigger alert", summary.alerts.find { it.id == "reversed_1209" })
+    }
 }
