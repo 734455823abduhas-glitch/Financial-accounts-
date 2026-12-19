@@ -234,6 +234,99 @@ class AccountingEngineTest {
         )
     }
 
+ 
+    @Test
+    fun accountingEngine_rejectsNaNAndInfinityWithAccountAndColumnDetails() {
+        val rows = listOf(
+            TrialBalanceRow("1", "1101", "نقدية الصندوق", Double.NaN, 0.0, category = AccountCategory.CURRENT_ASSETS),
+            TrialBalanceRow("2", "1102", "البنك", 0.0, Double.POSITIVE_INFINITY, category = AccountCategory.CURRENT_ASSETS)
+        )
+        val error = try {
+            AccountingEngine.analyze(rows)
+            null
+        } catch (e: com.example.data.AccountingValidationException) {
+            e
+        }
+        assertNotNull("Non-finite amounts must be rejected before calculation", error)
+        assertTrue(error!!.issues.any { it.contains("1101") && it.contains("مدين الفترة الحالية") && it.contains("NaN") })
+        assertTrue(error.issues.any { it.contains("1102") && it.contains("دائن الفترة الحالية") && it.contains("Infinity") })
+    }
+
+    @Test
+    fun accountingEngine_rejectsNegativeAmountsInsteadOfTreatingThemAsOppositeSide() {
+        val rows = listOf(
+            TrialBalanceRow("1", "1101", "Cash", -10.0, 0.0, category = AccountCategory.CURRENT_ASSETS)
+        )
+        val error = try {
+            AccountingEngine.analyze(rows)
+            null
+        } catch (e: com.example.data.AccountingValidationException) {
+            e
+        }
+        assertNotNull(error)
+        assertTrue(error!!.issues.single().contains("الصف 1"))
+        assertTrue(error.issues.single().contains("1101"))
+        assertTrue(error.issues.single().contains("مدين الفترة الحالية"))
+    }
+
+    @Test
+    fun accountingEngine_rejectsDuplicateAccountCodesCaseInsensitively() {
+        val rows = listOf(
+            TrialBalanceRow("1", "ABC", "Cash", 1.0, 0.0, category = AccountCategory.CURRENT_ASSETS),
+            TrialBalanceRow("2", " abc ", "Bank", 0.0, 1.0, category = AccountCategory.CURRENT_ASSETS)
+        )
+        val error = try {
+            AccountingEngine.analyze(rows)
+            null
+        } catch (e: com.example.data.AccountingValidationException) {
+            e
+        }
+        assertNotNull(error)
+        assertTrue(error!!.issues.any { it.contains("ABC") && it.contains("الصف 2") && it.contains("الصف 1") })
+    }
+
+    @Test
+    fun endOfServiceProvisionIsNotMistakenForContraAsset() {
+        val rows = listOf(
+            TrialBalanceRow("1", "2101", "مخصص مكافأة نهاية الخدمة", 25_000.0, 0.0, category = AccountCategory.NON_CURRENT_LIABILITIES),
+            TrialBalanceRow("2", "3101", "رأس المال", 0.0, 25_000.0, category = AccountCategory.EQUITY)
+        )
+        val summary = AccountingEngine.analyze(rows)
+        assertNotNull(
+            "A debit balance in an end-of-service liability must be reviewed",
+            summary.alerts.find { it.id == "reversed_2101" }
+        )
+    }
+
+    @Test
+    fun contraAssetDetectionRequiresAnAssetCategoryAndSpecificDescription() {
+        val rows = listOf(
+            TrialBalanceRow("1", "1201", "مجمع إهلاك المعدات", 0.0, 20_000.0, category = AccountCategory.NON_CURRENT_ASSETS),
+            TrialBalanceRow("2", "2101", "مخصص هبوط قيمة التزام", 10_000.0, 0.0, category = AccountCategory.CURRENT_LIABILITIES)
+        )
+        val summary = AccountingEngine.analyze(rows)
+        assertNull(summary.alerts.find { it.id == "reversed_1201" })
+        assertNotNull(summary.alerts.find { it.id == "reversed_2101" })
+    }
+
+    @Test
+    fun cashDetectionRequiresAnExplicitCashOrQualifiedDepositDescription() {
+        assertTrue(TrialBalanceParser.detectCashAccount("1101", "نقدية بالصندوق", AccountCategory.CURRENT_ASSETS))
+        assertTrue(TrialBalanceParser.detectCashAccount("1102", "Current Bank Account", AccountCategory.CURRENT_ASSETS))
+        assertTrue(TrialBalanceParser.detectCashAccount("1103", "وديعة تحت الطلب", AccountCategory.CURRENT_ASSETS))
+        assertFalse(TrialBalanceParser.detectCashAccount("1104", "ودائع", AccountCategory.CURRENT_ASSETS))
+        assertFalse(TrialBalanceParser.detectCashAccount("1105", "البنك", AccountCategory.CURRENT_ASSETS))
+        assertFalse(TrialBalanceParser.detectCashAccount("2101", "نقدية بالصندوق", AccountCategory.CURRENT_LIABILITIES))
+    }
+
+    @Test
+    fun estimatedCashFlowIsExplicitlyDisclosedAsNotACompleteIas7Statement() {
+        val summary = AccountingEngine.analyze(SampleTrialBalance.loadBalancedSample())
+        val alert = summary.alerts.find { it.id == "cash_flow_estimated_ias7" }
+        assertNotNull(alert)
+        assertTrue(alert!!.messageAr.contains("IAS 7"))
+        assertTrue(alert.messageAr.contains("قيود اليومية"))
+    }
 
 
 }

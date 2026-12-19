@@ -797,9 +797,32 @@ object TrialBalanceParser {
     fun detectCashAccount(code: String, name: String, category: AccountCategory): Boolean {
         if (category != AccountCategory.CURRENT_ASSETS) return false
         val normalizedName = normalizeArabic(name).lowercase()
+
+        val explicitlyCash = containsAny(
+            normalizedName,
+            "petty cash", "cash on hand", "cash at bank", "cash equivalent",
+            "cash equivalents", "bank account", "current bank account",
+            "checking account", "savings account", "current account",
+            "نقدية", "نقد بالصندوق", "الصندوق", "صندوق", "خزينة",
+            "حساب بنكي", "حساب مصرفي", "حساب جاري", "الحساب الجاري",
+            "رصيد البنك", "رصيد المصرف", "نقدية بالبنك", "نقدية لدى البنك"
+        ) || Regex("""\\bcash\\b""").containsMatchIn(normalizedName)
+
+        if (explicitlyCash) return true
+
+        // Do not classify a generic deposit as cash. Require a demand-deposit or
+        // short-original-maturity/cash-equivalent qualifier.
         return containsAny(
-            normalizedName, "cash", "petty cash", "bank account", "cash at bank",
-            "نقدية", "صندوق", "حساب بنكي", "بنك", "خزينة"
+            normalizedName,
+            "demand deposit", "deposits at call", "deposit at call",
+            "cash equivalent deposit", "cash-equivalent deposit",
+            "original maturity up to three months",
+            "original maturity of three months or less",
+            "تحت الطلب", "قابلة للسحب الفوري", "وديعة تحت الطلب",
+            "ودائع تحت الطلب", "معادلة للنقدية", "معادل للنقدية",
+            "استحقاق اصلي لا يتجاوز ثلاثة اشهر",
+            "استحقاق اصلي ثلاثة اشهر او اقل",
+            "مدة اصلية لا تتجاوز ثلاثة اشهر"
         )
     }
 

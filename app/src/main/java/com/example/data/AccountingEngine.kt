@@ -11,14 +11,28 @@ import com.example.model.VarianceItem
 import java.util.Locale
 import kotlin.math.abs
 
+class AccountingValidationException(val issues: List<String>) :
+    IllegalArgumentException(issues.joinToString(separator = "\n"))
+
+
 object AccountingEngine {
 
     private const val BALANCE_TOLERANCE = 0.01
 
     fun analyze(rows: List<TrialBalanceRow>): FinancialSummary {
+        validateRows(rows)
         val totalDebit = rows.sumOf { it.debit }
+        if (!totalDebit.isFinite()) {
+            throw AccountingValidationException(listOf("تجاوز إجمالي المدين النطاق العددي المسموح؛ راجع مبالغ الحسابات."))
+        }
         val totalCredit = rows.sumOf { it.credit }
+        if (!totalCredit.isFinite()) {
+            throw AccountingValidationException(listOf("تجاوز إجمالي الدائن النطاق العددي المسموح؛ راجع مبالغ الحسابات."))
+        }
         val trialBalanceDiff = totalDebit - totalCredit
+        if (!trialBalanceDiff.isFinite()) {
+            throw AccountingValidationException(listOf("تعذّر احتساب فرق ميزان المراجعة بسبب تجاوز النطاق العددي."))
+        }
         val isTrialBalanced = abs(trialBalanceDiff) <= BALANCE_TOLERANCE
 
         val hasPreviousPeriod = rows.any { it.hasPrevious && (abs(it.prevDebit) > 0.0 || abs(it.prevCredit) > 0.0) }
@@ -154,7 +168,8 @@ object AccountingEngine {
             currentRatio = currentRatio,
             totalEquityWithProfit = totalEquityWithProfit,
             debtRatio = debtRatio,
-            varianceItems = varianceItems
+            varianceItems = varianceItems,
+            hasCashFlowEstimate = cashFlowEstimate != null
         )
 
         return FinancialSummary(
@@ -214,7 +229,8 @@ object AccountingEngine {
         currentRatio: Double?,
         totalEquityWithProfit: Double,
         debtRatio: Double?,
-        varianceItems: List<VarianceItem>
+        varianceItems: List<VarianceItem>,
+        hasCashFlowEstimate: Boolean
     ): List<SmartAlert> {
         val alerts = mutableListOf<SmartAlert>()
 
@@ -244,7 +260,20 @@ object AccountingEngine {
             )
         }
 
-        // Reversed balance nature (ignoring contra-assets such as accumulated depreciation / amortization)
+        if (hasCashFlowEstimate) {
+            alerts.add(
+                SmartAlert(
+                    id = "cash_flow_estimated_ias7",
+                    severity = AlertSeverity.INFO,
+                    titleAr = "التدفقات النقدية تقديرية",
+                    titleEn = "Estimated Cash Flows",
+                    messageAr = "هذه أرقام تحليلية تقديرية مشتقة من أرصدة الميزان وليست قائمة تدفقات نقدية مكتملة وفق IAS 7؛ يلزم تحليل قيود اليومية وحركات النقدية وتصنيفها إلى أنشطة تشغيلية واستثمارية وتمويلية.",
+                    messageEn = "These are analytical estimates derived from trial-balance balances, not a complete IAS 7 statement of cash flows. Journal-level cash movements and their operating, investing, and financing classifications are required."
+                )
+            )
+        }
+
+        // Reversed balance nature (ignoring only clearly identified contra-asset accounts).
         for (row in rows) {
             if (row.category == AccountCategory.UNMAPPED) continue
             if (isContraAssetAccount(row)) continue
@@ -335,49 +364,97 @@ object AccountingEngine {
     }
 
     private fun isContraAssetAccount(row: TrialBalanceRow): Boolean {
-        val normName = normalizeArabicForMatch(row.name)
-        val normCode = row.code.lowercase(Locale.US)
         val isAssetCategory = row.category == AccountCategory.CURRENT_ASSETS ||
             row.category == AccountCategory.NON_CURRENT_ASSETS
+        if (!isAssetCategory) return false
 
-        val alwaysContraAr = listOf(
+        val normName = normalizeArabicForMatch(row.name)
+        val normCode = row.code.lowercase(Locale.US)
+
+        // Specific accumulated contra-asset descriptions only. A generic "provision",
+        // "allowance", "reserve", or "مجمع" is not sufficient evidence by itself.
+        val explicitArabicContraTerms = listOf(
             "مجمع اهلاك",
             "مجمع استهلاك",
             "مجمع اطفاء",
             "مجمع استنفاذ",
-            "مجمع",
             "اهلاك متراكم",
             "استهلاك متراكم",
             "اطفاء متراكم",
-            "مخصص"
+            "مخصص هبوط قيمة اصل",
+            "مخصص هبوط قيمة الاصول",
+            "مخصص انخفاض قيمة اصل",
+            "مخصص انخفاض قيمة الاصول"
         )
-        val assetOnlyContraAr = listOf(
-            "اهلاك",
-            "استهلاك",
-            "هبوط",
-            "م. اهلاك",
-            "م.اهلاك"
-        )
-        val alwaysContraEn = listOf(
+        val explicitEnglishContraTerms = listOf(
             "accumulated depreciation",
+            "accumulated amortization",
+            "accumulated depletion",
+            "accum. depreciation",
             "accum. depr",
             "acc. dep",
             "acc dep",
-            "accumulated amortization",
-            "accumulated depletion",
-            "accum",
             "contra asset",
             "contra-asset",
-            "contra_asset",
-            "contra",
-            "allowance",
-            "impairment",
-            "depreciation reserve"
+            "contra_asset"
         )
+        val assetOnlyArabicTerms = listOf(
+            "اهلاك",
+            "استهلاك",
+            "اطفاء",
+            "هبوط قيمة اصل",
+            "هبوط قيمة الاصول",
+            "انخفاض قيمة اصل",
+            "انخفاض قيمة الاصول"
+        )
+        val explicitEnglishName = explicitEnglishContraTerms.any { normName.contains(it) }
+        val explicitEnglishCode = normCode.contains("contra-asset") ||
+            normCode.contains("contra_asset") ||
+            normCode.startsWith("contra")
+        return explicitArabicContraTerms.any { normName.contains(it) } ||
+            assetOnlyArabicTerms.any { normName.contains(it) } ||
+            explicitEnglishName ||
+            explicitEnglishCode
+    }
 
-        return alwaysContraAr.any { normName.contains(it) } ||
-            (isAssetCategory && assetOnlyContraAr.any { normName.contains(it) }) ||
-            alwaysContraEn.any { normName.contains(it) || normCode.contains(it) }
+    private fun validateRows(rows: List<TrialBalanceRow>) {
+        val issues = mutableListOf<String>()
+        val firstRowByCode = mutableMapOf<String, Int>()
+
+        rows.forEachIndexed { index, row ->
+            val rowNumber = index + 1
+            val displayCode = row.code.trim().ifBlank { "بدون رمز" }
+            val displayName = row.name.trim().ifBlank { "بدون اسم" }
+            val normalizedCode = row.code.trim().lowercase(Locale.US)
+
+            if (normalizedCode.isBlank()) {
+                issues += "الصف $rowNumber: الحساب «$displayName» لا يحتوي على رمز حساب."
+            } else {
+                val previousRow = firstRowByCode.putIfAbsent(normalizedCode, rowNumber)
+                if (previousRow != null) {
+                    issues += "تكرار رمز الحساب «$displayCode» للحساب «$displayName» في الصف $rowNumber؛ ظهر أولاً في الصف $previousRow."
+                }
+            }
+
+            val amounts = listOf(
+                "مدين الفترة الحالية" to row.debit,
+                "دائن الفترة الحالية" to row.credit,
+                "مدين الفترة السابقة" to row.prevDebit,
+                "دائن الفترة السابقة" to row.prevCredit
+            )
+            amounts.forEach { (column, value) ->
+                when {
+                    !value.isFinite() ->
+                        issues += "الصف $rowNumber، الحساب «$displayName» ($displayCode)، العمود «$column»: قيمة غير صالحة (NaN أو Infinity)."
+                    value < 0.0 ->
+                        issues += "الصف $rowNumber، الحساب «$displayName» ($displayCode)، العمود «$column»: الرصيد المدخل سالب؛ أدخل القيمة في عمود الطرف الصحيح."
+                }
+            }
+        }
+
+        if (issues.isNotEmpty()) {
+            throw AccountingValidationException(issues.take(50))
+        }
     }
 
     private fun normalizeArabicForMatch(input: String): String {
