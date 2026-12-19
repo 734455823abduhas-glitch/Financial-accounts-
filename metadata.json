@@ -1,0 +1,6 @@
+{
+  "name": "ميزان",
+  "description": "محلل ميزان المراجعة والقوائم المالية محلياً بالكامل مع تصدير PDF و PowerPoint",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

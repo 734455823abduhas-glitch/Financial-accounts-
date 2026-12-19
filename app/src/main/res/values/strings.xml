@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">ميزان</string>
+    <string name="app_subtitle">تحليل ميزان المراجعة والقوائم المالية</string>
+    <string name="share_pdf_title">مشاركة تقرير PDF</string>
+    <string name="share_pptx_title">مشاركة عرض PowerPoint</string>
+    <string name="share_json_title">مشاركة قالب التصنيف JSON</string>
+    <string name="cd_app_logo">شعار تطبيق ميزان</string>
+    <string name="cd_empty_ledger">رسم توضيحي لميزان المراجعة</string>
+    <string name="cd_hero_banner">خلفية مالية تنفيذية</string>
+    <string name="cd_company_logo">شعار الشركة</string>
+</resources>
