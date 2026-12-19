@@ -614,39 +614,12 @@ object PdfReportExporter {
                 AlertSeverity.INFO -> 2
             }
         }
-        val alertPages: List<List<SmartAlert>> = if (sortedAlerts.isEmpty()) {
-            emptyList()
-        } else {
-            val result = mutableListOf<List<SmartAlert>>()
-            var pageItems = mutableListOf<SmartAlert>()
-            var isFirstPage = true
-            var usedHeight = 0f
-            var availableHeight = CONTENT_BOTTOM_Y - 529f
-            sortedAlerts.forEach { alert ->
-                val requiredHeight = alertBoxHeight(alert) + 6f
-                if (usedHeight + requiredHeight > availableHeight && pageItems.isNotEmpty()) {
-                    result.add(pageItems.toList())
-                    pageItems = mutableListOf()
-                    isFirstPage = false
-                    usedHeight = 0f
-                    availableHeight = CONTENT_BOTTOM_Y - 88f
-                }
-                if (usedHeight + requiredHeight > availableHeight && pageItems.isEmpty() && isFirstPage) {
-                    result.add(emptyList())
-                    isFirstPage = false
-                    availableHeight = CONTENT_BOTTOM_Y - 88f
-                }
-                pageItems.add(alert)
-                usedHeight += requiredHeight
-                if (usedHeight > availableHeight && pageItems.size == 1) {
-                    result.add(pageItems.toList())
-                    pageItems = mutableListOf()
-                    usedHeight = 0f
-                }
-            }
-            if (pageItems.isNotEmpty()) result.add(pageItems.toList())
-            result
-        }
+        val alertPages: List<List<SmartAlert>> = PdfPaginationPlanner.paginate(
+            items = sortedAlerts,
+            measuredHeights = sortedAlerts.map { alert -> alertBoxHeight(alert) + 6f },
+            firstPageAvailableHeight = CONTENT_BOTTOM_Y - 529f,
+            followingPageAvailableHeight = CONTENT_BOTTOM_Y - 88f
+        )
 
         // Pre-compute variance pagination chunks from measured text heights.
         val varianceChunks: List<List<VarianceItem>> = if (summary.hasPreviousPeriod && summary.varianceItems.isNotEmpty()) {
@@ -671,30 +644,12 @@ object PdfReportExporter {
             firstRowsY += 20f + 24f // Variance section heading and table header.
             val followingRowsY = 66f + 20f + 24f
 
-            val result = mutableListOf<List<VarianceItem>>()
-            var cursor = 0
-            while (cursor < summary.varianceItems.size) {
-                val rowY = if (result.isEmpty()) firstRowsY else followingRowsY
-                val available = (CONTENT_BOTTOM_Y - rowY).coerceAtLeast(26f)
-                var used = 0f
-                val pageItems = mutableListOf<VarianceItem>()
-                while (cursor < summary.varianceItems.size) {
-                    val item = summary.varianceItems[cursor]
-                    val height = varianceItemHeight(item)
-                    if (pageItems.isNotEmpty() && used + height > available) break
-                    pageItems.add(item)
-                    used += height
-                    cursor++
-                    if (used >= available) break
-                }
-                if (pageItems.isEmpty()) {
-                    // Defensive forward progress: a row is never discarded.
-                    pageItems.add(summary.varianceItems[cursor])
-                    cursor++
-                }
-                result.add(pageItems)
-            }
-            result
+            PdfPaginationPlanner.paginate(
+                items = summary.varianceItems,
+                measuredHeights = summary.varianceItems.map(::varianceItemHeight),
+                firstPageAvailableHeight = (CONTENT_BOTTOM_Y - firstRowsY).coerceAtLeast(26f),
+                followingPageAvailableHeight = (CONTENT_BOTTOM_Y - followingRowsY).coerceAtLeast(26f)
+            )
         } else {
             emptyList()
         }

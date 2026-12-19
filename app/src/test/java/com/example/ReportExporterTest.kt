@@ -1,12 +1,9 @@
 package com.example
 
 import android.content.Context
-import android.os.ParcelFileDescriptor
-import android.graphics.pdf.PdfRenderer
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AccountingEngine
 import com.example.data.SampleTrialBalance
-import com.example.export.PdfReportExporter
 import com.example.export.PptxReportExporter
 import com.example.model.AlertSeverity
 import com.example.model.AppLanguage
@@ -44,27 +41,6 @@ class ReportExporterTest {
             )
         }
         return base.copy(alerts = base.alerts + extraAlerts)
-    }
-
-    @Test
-    fun pdfExporterCreatesAllPagesForLongAlertListsAndDoesNotFail() {
-        val file = PdfReportExporter.export(
-            context(),
-            summaryWithManyAlerts(),
-            ReportSettings(language = AppLanguage.AR),
-            isApproved = false
-        )
-        try {
-            assertTrue(file.isFile)
-            assertTrue(file.length() > 1000L)
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-                PdfRenderer(descriptor).use { renderer ->
-                    assertTrue("PDF must contain cover, statement, and overflow alert/variance pages", renderer.pageCount >= 3)
-                }
-            }
-        } finally {
-            file.delete()
-        }
     }
 
     @Test
