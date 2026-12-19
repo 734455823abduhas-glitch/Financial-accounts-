@@ -104,8 +104,9 @@ object TrialBalanceParser {
             )
         }
 
+        val delimiter = detectDelimiter(cleaned)
         val rows = cleaned.split("\n").mapIndexedNotNull { index, line ->
-            if (line.isBlank()) null else SourceRow(index + 1, splitCsvLine(line, detectDelimiter(cleaned)))
+            if (line.isBlank()) null else SourceRow(index + 1, splitCsvLine(line, delimiter))
         }
         return rowsFromGrid(rows, sourceLabel)
     }
@@ -815,7 +816,7 @@ object TrialBalanceParser {
     }
 
     private fun containsAny(text: String, vararg keywords: String): Boolean =
-        keywords.any { text.contains(it) }
+        keywords.any { text.contains(normalizeArabic(it), ignoreCase = true) }
 
     private fun getDisplayName(context: Context, uri: Uri): String? = try {
         context.contentResolver.query(

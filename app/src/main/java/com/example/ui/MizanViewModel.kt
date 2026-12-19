@@ -392,6 +392,7 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
                         errorMessage = null
                     )
                 }
+                persistCurrentSnapshot(updatedRows)
             } else {
                 _uiState.update {
                     it.copy(

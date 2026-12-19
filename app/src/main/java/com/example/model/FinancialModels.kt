@@ -119,7 +119,8 @@ data class TrialBalanceRow(
     val prevCredit: Double = 0.0,
     val hasPrevious: Boolean = false,
     val category: AccountCategory = AccountCategory.UNMAPPED,
-    val isCashAccount: Boolean = false
+    val isCashAccount: Boolean = false,
+    val isManuallyClassified: Boolean = false
 ) {
     val netDebit: Double get() = debit - credit
     val netCredit: Double get() = credit - debit

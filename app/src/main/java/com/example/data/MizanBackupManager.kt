@@ -47,6 +47,7 @@ object MizanBackupManager {
                     .put("hasPrevious", row.hasPrevious)
                     .put("category", row.category.name)
                     .put("isCashAccount", row.isCashAccount)
+                    .put("isManuallyClassified", row.isManuallyClassified)
             )
         }
         root.put("rows", rows)
@@ -91,7 +92,8 @@ object MizanBackupManager {
                 prevCredit = previousCredit,
                 hasPrevious = obj.optBoolean("hasPrevious", false),
                 category = category,
-                isCashAccount = obj.optBoolean("isCashAccount", false)
+                isCashAccount = obj.optBoolean("isCashAccount", false),
+                isManuallyClassified = obj.optBoolean("isManuallyClassified", false)
             )
         }
 

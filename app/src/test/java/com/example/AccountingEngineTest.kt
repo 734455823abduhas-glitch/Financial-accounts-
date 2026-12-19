@@ -225,7 +225,7 @@ class AccountingEngineTest {
     @Test
     fun backupRoundTrip_preservesRowsManualMappingsPeriodsAndSource() {
         val originalRows = SampleTrialBalance.loadBalancedSample().mapIndexed { index, row ->
-            if (index == 0) row.copy(category = AccountCategory.CURRENT_ASSETS, isCashAccount = true)
+            if (index == 0) row.copy(category = AccountCategory.CURRENT_ASSETS, isCashAccount = true, isManuallyClassified = true)
             else row
         }
         val metadata = com.example.data.ImportDatasetEntity(
@@ -251,6 +251,7 @@ class AccountingEngineTest {
         assertEquals(originalRows.size, restored.rows.size)
         assertEquals(originalRows[0].category, restored.rows[0].category)
         assertEquals(originalRows[0].isCashAccount, restored.rows[0].isCashAccount)
+        assertEquals(originalRows[0].isManuallyClassified, restored.rows[0].isManuallyClassified)
         assertEquals(originalRows[0].debit, restored.rows[0].debit, 0.001)
     }
 

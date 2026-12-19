@@ -55,7 +55,11 @@ object MappingTemplateStore {
             val match = byCode[row.code.trim()] ?: byName[row.name.trim().lowercase()]
             if (match != null) {
                 matched++
-                row.copy(category = match.first, isCashAccount = match.second)
+                row.copy(
+                    category = match.first,
+                    isCashAccount = match.second,
+                    isManuallyClassified = true
+                )
             } else {
                 row
             }

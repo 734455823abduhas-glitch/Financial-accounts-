@@ -49,6 +49,7 @@ class MizanRepository(context: Context) {
                 hasPrevious = row.hasPrevious,
                 categoryName = row.category.name,
                 isCashAccount = row.isCashAccount,
+                isManuallyClassified = row.isManuallyClassified,
                 sortOrder = index
             )
         }
@@ -82,6 +83,7 @@ class MizanRepository(context: Context) {
             hasPrevious = hasPrevious,
             category = runCatching { AccountCategory.valueOf(categoryName) }
                 .getOrDefault(AccountCategory.UNMAPPED),
-            isCashAccount = isCashAccount
+            isCashAccount = isCashAccount,
+            isManuallyClassified = isManuallyClassified
         )
 }

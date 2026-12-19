@@ -49,6 +49,7 @@ data class TrialBalanceRowEntity(
     val hasPrevious: Boolean,
     val categoryName: String,
     val isCashAccount: Boolean,
+    val isManuallyClassified: Boolean,
     val sortOrder: Int
 )
 
