@@ -26,7 +26,7 @@ class PdfPaginationPlannerTest {
         val rows = listOf("long-alert", "next-alert")
         val pages = PdfPaginationPlanner.paginate(
             items = rows,
-            measuredHeights = listOf(75f, 40f),
+            measuredHeights = listOf(75f, 20f),
             firstPageAvailableHeight = 50f,
             followingPageAvailableHeight = 100f
         )
