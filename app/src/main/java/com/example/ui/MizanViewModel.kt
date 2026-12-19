@@ -11,7 +11,9 @@ import com.example.data.SampleTrialBalance
 import com.example.data.TrialBalanceParser
 import com.example.export.PdfReportExporter
 import com.example.export.PptxReportExporter
+import com.example.export.SaveResult
 import com.example.export.ShareHelper
+import java.io.File
 import com.example.model.AccountCategory
 import com.example.model.AppLanguage
 import com.example.model.FinancialSummary
@@ -48,7 +50,8 @@ data class MizanUiState(
     val showPreviewDialog: Boolean = false,
     val mappingSearchQuery: String = "",
     val mappingFilterCategory: AccountCategory? = null,
-    val showOnlyUnmapped: Boolean = false
+    val showOnlyUnmapped: Boolean = false,
+    val pendingSafExport: Pair<File, String>? = null
 )
 
 class MizanViewModel(application: Application) : AndroidViewModel(application) {
@@ -296,6 +299,155 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setNumeralSystem(system: NumeralSystem) {
         updateSettings { it.copy(numeralSystem = system) }
+    }
+
+    fun persistLogoFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val localPath = withContext(Dispatchers.IO) {
+                ShareHelper.persistLogoLocally(appContext(), uri)
+            }
+            if (localPath != null) {
+                updateSettings { it.copy(logoUri = localPath) }
+                _uiState.update {
+                    it.copy(statusMessage = if (isAr()) "تم حفظ شعار الشركة محلياً." else "Company logo saved locally.")
+                }
+            } else {
+                _uiState.update {
+                    it.copy(errorMessage = if (isAr()) "تعذّر حفظ الشعار، جرّب صورة أخرى." else "Could not save logo image.")
+                }
+            }
+        }
+    }
+
+    fun clearPendingSafExport() {
+        _uiState.update { it.copy(pendingSafExport = null) }
+    }
+
+    fun completeSafSave(destUri: Uri) {
+        val pending = _uiState.value.pendingSafExport ?: return
+        val (file, _) = pending
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                ShareHelper.copyFileToUri(appContext(), file, destUri)
+            }
+            _uiState.update {
+                it.copy(
+                    pendingSafExport = null,
+                    statusMessage = if (ok) {
+                        if (isAr()) "تم حفظ الملف بنجاح: ${file.name}" else "File saved: ${file.name}"
+                    } else null,
+                    errorMessage = if (!ok) {
+                        if (isAr()) "فشل حفظ الملف في الموقع المحدد." else "Failed to save file."
+                    } else null
+                )
+            }
+        }
+    }
+
+    fun savePdfToDownloads() {
+        val summary = _uiState.value.summary ?: return
+        val settings = _uiState.value.settings
+        val mime = "application/pdf"
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = PdfReportExporter.export(appContext(), summary, settings)
+                    file to ShareHelper.saveToDownloads(appContext(), file, mime)
+                }
+            }
+            handleSaveResult(result, mime)
+        }
+    }
+
+    fun savePptxToDownloads() {
+        val summary = _uiState.value.summary ?: return
+        val settings = _uiState.value.settings
+        val mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = PptxReportExporter.export(appContext(), summary, settings)
+                    file to ShareHelper.saveToDownloads(appContext(), file, mime)
+                }
+            }
+            handleSaveResult(result, mime)
+        }
+    }
+
+    private fun handleSaveResult(result: Result<Pair<File, SaveResult>>, mimeType: String) {
+        result.fold(
+            onSuccess = { (file, saveState) ->
+                when (saveState) {
+                    is SaveResult.SavedToDownloads -> _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = if (isAr()) {
+                                "تم الحفظ في ${saveState.displayName}"
+                            } else {
+                                "Saved to ${saveState.displayName}"
+                            }
+                        )
+                    }
+                    is SaveResult.RequiresSafPicker -> _uiState.update {
+                        it.copy(isBusy = false, pendingSafExport = file to mimeType)
+                    }
+                    is SaveResult.Error -> _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorMessage = if (isAr()) "فشل الحفظ: ${saveState.message}" else "Save failed: ${saveState.message}"
+                        )
+                    }
+                }
+            },
+            onFailure = { err ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        errorMessage = if (isAr()) "فشل توليد الملف: ${err.localizedMessage}" else "Export failed: ${err.localizedMessage}"
+                    )
+                }
+            }
+        )
+    }
+
+    fun printPdf() {
+        val summary = _uiState.value.summary ?: return
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { PdfReportExporter.export(appContext(), summary, settings) }
+            }
+            result.fold(
+                onSuccess = { file ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = if (isAr()) "تم تجهيز الملف للطباعة." else "PDF ready for printing."
+                        )
+                    }
+                    runCatching {
+                        ShareHelper.printPdfFile(appContext(), file, settings.reportTitle)
+                    }.onFailure { err ->
+                        _uiState.update {
+                            it.copy(
+                                errorMessage = if (isAr()) "تعذّر فتح خدمة الطباعة: ${err.localizedMessage}" else "Print service unavailable: ${err.localizedMessage}"
+                            )
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorMessage = if (isAr()) "فشل توليد PDF: ${err.localizedMessage}" else "PDF generation failed: ${err.localizedMessage}"
+                        )
+                    }
+                }
+            )
+        }
     }
 
     fun exportAndSharePdf() {

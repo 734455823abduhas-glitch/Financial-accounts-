@@ -155,7 +155,24 @@ private fun MizanAppShell(viewModel: MizanViewModel) {
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            viewModel.updateSettings { it.copy(logoUri = uri.toString()) }
+            viewModel.persistLogoFromUri(uri)
+        }
+    }
+
+    val safExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.completeSafSave(uri)
+        } else {
+            viewModel.clearPendingSafExport()
+        }
+    }
+
+    LaunchedEffect(state.pendingSafExport) {
+        val pending = state.pendingSafExport
+        if (pending != null) {
+            safExportLauncher.launch(pending.first.name)
         }
     }
 
@@ -415,7 +432,10 @@ private fun MizanAppShell(viewModel: MizanViewModel) {
                                     )
                                 },
                                 onExportPdf = { viewModel.exportAndSharePdf() },
+                                onSavePdfToDownloads = { viewModel.savePdfToDownloads() },
+                                onPrintPdf = { viewModel.printPdf() },
                                 onExportPptx = { viewModel.exportAndSharePptx() },
+                                onSavePptxToDownloads = { viewModel.savePptxToDownloads() },
                                 onOpenPreview = { viewModel.openPreviewDialog(true) },
                                 onLoadSample = { viewModel.loadSampleData() }
                             )

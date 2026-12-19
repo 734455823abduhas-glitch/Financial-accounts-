@@ -30,12 +30,15 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WarningAmber
+import java.io.File
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -88,7 +91,10 @@ fun ReportsScreen(
     onUpdateSettings: ((ReportSettings) -> ReportSettings) -> Unit,
     onPickLogo: () -> Unit,
     onExportPdf: () -> Unit,
+    onSavePdfToDownloads: () -> Unit,
+    onPrintPdf: () -> Unit,
     onExportPptx: () -> Unit,
+    onSavePptxToDownloads: () -> Unit,
     onOpenPreview: () -> Unit,
     onLoadSample: () -> Unit,
     modifier: Modifier = Modifier
@@ -99,8 +105,13 @@ fun ReportsScreen(
     val logoBitmap = remember(settings.logoUri) {
         settings.logoUri?.let { uriStr ->
             runCatching {
-                context.contentResolver.openInputStream(Uri.parse(uriStr))?.use {
-                    BitmapFactory.decodeStream(it)
+                val localFile = File(uriStr)
+                if (localFile.exists() && localFile.isFile) {
+                    BitmapFactory.decodeFile(localFile.absolutePath)
+                } else {
+                    context.contentResolver.openInputStream(Uri.parse(uriStr))?.use {
+                        BitmapFactory.decodeStream(it)
+                    }
                 }
             }.getOrNull()
         }
@@ -204,6 +215,30 @@ fun ReportsScreen(
                                         Text(if (state.isBusy) strings.exportingText else strings.exportPdfBtn, maxLines = 1)
                                     }
                                 }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilledTonalButton(
+                                        onClick = onSavePdfToDownloads,
+                                        enabled = hasData && !state.isBusy,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("save_pdf_downloads_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(strings.savePdfDownloadsBtn, maxLines = 1)
+                                    }
+                                    OutlinedButton(
+                                        onClick = onPrintPdf,
+                                        enabled = hasData && !state.isBusy,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("print_pdf_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(strings.printPdfBtn, maxLines = 1)
+                                    }
+                                }
                             }
                         }
 
@@ -252,17 +287,30 @@ fun ReportsScreen(
                                     }
                                 }
 
-                                Button(
-                                    onClick = onExportPptx,
-                                    enabled = hasData && !state.isBusy,
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB54120)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("export_pptx_button")
-                                ) {
-                                    Icon(Icons.Rounded.Slideshow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (state.isBusy) strings.exportingText else strings.exportPptxBtn)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilledTonalButton(
+                                        onClick = onSavePptxToDownloads,
+                                        enabled = hasData && !state.isBusy,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("save_pptx_downloads_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(strings.savePptxDownloadsBtn, maxLines = 1)
+                                    }
+                                    Button(
+                                        onClick = onExportPptx,
+                                        enabled = hasData && !state.isBusy,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB54120)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("export_pptx_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Slideshow, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (state.isBusy) strings.exportingText else strings.exportPptxBtn, maxLines = 1)
+                                    }
                                 }
                             }
                         }

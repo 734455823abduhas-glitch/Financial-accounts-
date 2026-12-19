@@ -280,7 +280,10 @@ class AppStrings(val lang: AppLanguage) {
         "Note: When opening the .pptx file in PowerPoint, review Arabic font selection (e.g., Cairo, Arial, or Segoe UI) for optimal alignment."
     )
     val previewBtn get() = s("معاينة التقرير", "Preview Report")
-    val exportPdfBtn get() = s("توليد ومشاركة PDF", "Generate & Share PDF")
-    val exportPptxBtn get() = s("توليد ومشاركة PPTX", "Generate & Share PPTX")
+    val exportPdfBtn get() = s("مشاركة PDF", "Share PDF")
+    val savePdfDownloadsBtn get() = s("حفظ في التنزيلات", "Save PDF")
+    val printPdfBtn get() = s("طباعة PDF", "Print PDF")
+    val exportPptxBtn get() = s("مشاركة PPTX", "Share PPTX")
+    val savePptxDownloadsBtn get() = s("حفظ في التنزيلات", "Save PPTX")
     val exportingText get() = s("جاري التجهيز محلياً...", "Generating locally...")
 }

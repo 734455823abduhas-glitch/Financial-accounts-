@@ -8,6 +8,7 @@ import com.example.model.FinancialSummary
 import com.example.model.SmartAlert
 import com.example.model.TrialBalanceRow
 import com.example.model.VarianceItem
+import java.util.Locale
 import kotlin.math.abs
 
 object AccountingEngine {
@@ -224,8 +225,8 @@ object AccountingEngine {
                     severity = AlertSeverity.ERROR,
                     titleAr = "ميزان المراجعة غير متوازن",
                     titleEn = "Trial Balance Imbalance",
-                    messageAr = "يوجد فرق قدره ${String.format("%.2f", abs(trialBalanceDiff))} بين إجمالي المدين وإجمالي الدائن. راجع القيود قبل اعتماد القوائم.",
-                    messageEn = "There is a difference of ${String.format("%.2f", abs(trialBalanceDiff))} between total debit and credit. Review entries before finalizing."
+                    messageAr = "يوجد فرق قدره ${String.format(Locale.US, "%.2f", abs(trialBalanceDiff))} بين إجمالي المدين وإجمالي الدائن. راجع القيود قبل اعتماد القوائم.",
+                    messageEn = "There is a difference of ${String.format(Locale.US, "%.2f", abs(trialBalanceDiff))} between total debit and credit. Review entries before finalizing."
                 )
             )
         }
@@ -279,8 +280,8 @@ object AccountingEngine {
                     severity = AlertSeverity.WARNING,
                     titleAr = "انخفاض نسبة التداول",
                     titleEn = "Low Liquidity Ratio",
-                    messageAr = "نسبة التداول (${String.format("%.2f", currentRatio)}x) أقل من 1.0، مما قد يشير لضغط على السيولة قصيرة الأجل.",
-                    messageEn = "Current ratio (${String.format("%.2f", currentRatio)}x) is below 1.0x, indicating potential short-term liquidity pressure."
+                    messageAr = "نسبة التداول (${String.format(Locale.US, "%.2f", currentRatio)}x) أقل من 1.0، مما قد يشير لضغط على السيولة قصيرة الأجل.",
+                    messageEn = "Current ratio (${String.format(Locale.US, "%.2f", currentRatio)}x) is below 1.0x, indicating potential short-term liquidity pressure."
                 )
             )
         }
@@ -305,8 +306,8 @@ object AccountingEngine {
                     severity = AlertSeverity.WARNING,
                     titleAr = "ارتفاع نسبة المديونية",
                     titleEn = "High Debt Ratio",
-                    messageAr = "نسبة المديونية (${String.format("%.1f", debtRatio)}%) تتجاوز 70% من إجمالي الأصول.",
-                    messageEn = "Debt ratio (${String.format("%.1f", debtRatio)}%) exceeds 70% of total assets."
+                    messageAr = "نسبة المديونية (${String.format(Locale.US, "%.1f", debtRatio)}%) تتجاوز 70% من إجمالي الأصول.",
+                    messageEn = "Debt ratio (${String.format(Locale.US, "%.1f", debtRatio)}%) exceeds 70% of total assets."
                 )
             )
         }
@@ -329,8 +330,8 @@ object AccountingEngine {
                     severity = AlertSeverity.INFO,
                     titleAr = "$dirAr ملحوظ في: ${jump.name}",
                     titleEn = "Notable Swing: ${jump.name}",
-                    messageAr = "تغيّر الرصيد بنسبة ${String.format("%.1f", abs(pct))}% مقارنة بالفترة السابقة.",
-                    messageEn = "Balance $dirEn by ${String.format("%.1f", abs(pct))}% vs the prior period.",
+                    messageAr = "تغيّر الرصيد بنسبة ${String.format(Locale.US, "%.1f", abs(pct))}% مقارنة بالفترة السابقة.",
+                    messageEn = "Balance $dirEn by ${String.format(Locale.US, "%.1f", abs(pct))}% vs the prior period.",
                     accountCode = jump.code
                 )
             )

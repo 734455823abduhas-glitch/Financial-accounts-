@@ -4,9 +4,14 @@ import com.example.data.AccountingEngine
 import com.example.data.SampleTrialBalance
 import com.example.data.TrialBalanceParser
 import com.example.localization.NumberFormatters
+import com.example.model.AccountCategory
+import com.example.model.AlertSeverity
 import com.example.model.NumeralSystem
+import com.example.model.TrialBalanceRow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,23 +23,94 @@ class AccountingEngineTest {
         val summary = AccountingEngine.analyze(sample)
 
         assertTrue("Trial balance must be balanced", summary.isTrialBalanced)
-        assertEquals(7_175_000.0, summary.totalDebit, 0.01)
-        assertEquals(7_175_000.0, summary.totalCredit, 0.01)
-        assertEquals(0.0, summary.trialBalanceDiff, 0.01)
+        assertEquals(7_175_000.0, summary.totalDebit, 0.001)
+        assertEquals(7_175_000.0, summary.totalCredit, 0.001)
+        assertEquals(0.0, summary.trialBalanceDiff, 0.001)
 
         assertTrue("Balance sheet must balance", summary.isBalanceSheetBalanced)
-        assertEquals(summary.totalAssets, summary.totalLiabilitiesAndEquity, 0.01)
+        assertEquals(summary.totalAssets, summary.totalLiabilitiesAndEquity, 0.001)
 
-        assertEquals(3_300_000.0, summary.revenue, 0.01)
-        assertEquals(1_900_000.0, summary.costOfSales, 0.01)
-        assertEquals(1_400_000.0, summary.grossProfit, 0.01)
-        assertEquals(415_000.0, summary.netProfit, 0.01)
+        assertEquals(3_300_000.0, summary.revenue, 0.001)
+        assertEquals(1_900_000.0, summary.costOfSales, 0.001)
+        assertEquals(1_400_000.0, summary.grossProfit, 0.001)
+        assertEquals(415_000.0, summary.netProfit, 0.001)
 
         assertTrue("Sample must include previous period", summary.hasPreviousPeriod)
         assertNotNull("Cash flow estimate should be generated", summary.cashFlowEstimate)
         val cf = summary.cashFlowEstimate!!
-        assertEquals(0.0, cf.discrepancy, 0.01)
-        assertEquals(895_000.0, cf.actualClosingCash, 0.01)
+        assertEquals(0.0, cf.discrepancy, 0.001)
+        assertEquals(895_000.0, cf.actualClosingCash, 0.001)
+    }
+
+    @Test
+    fun unbalancedTrialBalance_reportsExactDifferenceAndErrorAlert() {
+        val rows = listOf(
+            TrialBalanceRow("1", "1101", "Cash", 15_250.75, 0.0, category = AccountCategory.CURRENT_ASSETS, isCashAccount = true),
+            TrialBalanceRow("2", "3101", "Capital", 0.0, 12_000.25, category = AccountCategory.EQUITY)
+        )
+        val summary = AccountingEngine.analyze(rows)
+
+        assertFalse("Trial balance must be marked unbalanced", summary.isTrialBalanced)
+        assertEquals(3_250.50, summary.trialBalanceDiff, 0.001)
+        val tbAlert = summary.alerts.find { it.id == "tb_unbalanced" }
+        assertNotNull("Must emit tb_unbalanced alert", tbAlert)
+        assertEquals(AlertSeverity.ERROR, tbAlert!!.severity)
+        assertTrue("Alert message must use dot decimal", tbAlert.messageEn.contains("3250.50"))
+    }
+
+    @Test
+    fun unmappedAccounts_areExcludedFromStatementsAndRaiseWarning() {
+        val rows = listOf(
+            TrialBalanceRow("1", "1101", "Bank", 50_000.0, 0.0, category = AccountCategory.CURRENT_ASSETS, isCashAccount = true),
+            TrialBalanceRow("2", "9999", "Suspense Account", 5_000.0, 0.0, category = AccountCategory.UNMAPPED),
+            TrialBalanceRow("3", "3101", "Capital", 0.0, 55_000.0, category = AccountCategory.EQUITY)
+        )
+        val summary = AccountingEngine.analyze(rows)
+
+        assertTrue("Raw debit equals raw credit", summary.isTrialBalanced)
+        assertEquals(1, summary.unmappedCount)
+        assertEquals(50_000.0, summary.totalAssets, 0.001)
+        assertFalse("Balance sheet must reflect unmapped gap", summary.isBalanceSheetBalanced)
+        assertNotNull("Must emit unmapped_accounts warning", summary.alerts.find { it.id == "unmapped_accounts" })
+    }
+
+    @Test
+    fun negativeAndReversedBalances_triggerProperAlertsAndRatios() {
+        val rows = listOf(
+            // Reversed cash (credit balance)
+            TrialBalanceRow("1", "1101", "Cash", 0.0, 20_000.0, category = AccountCategory.CURRENT_ASSETS, isCashAccount = true),
+            // Current liabilities > current assets => low current ratio & high leverage
+            TrialBalanceRow("2", "2101", "Suppliers", 0.0, 120_000.0, category = AccountCategory.CURRENT_LIABILITIES),
+            // Small positive fixed asset so totalAssets is positive for debt ratio check
+            TrialBalanceRow("3", "1201", "Equipment", 100_000.0, 0.0, category = AccountCategory.NON_CURRENT_ASSETS),
+            // Heavy loss causing negative equity
+            TrialBalanceRow("4", "3101", "Capital", 0.0, 20_000.0, category = AccountCategory.EQUITY),
+            TrialBalanceRow("5", "4101", "Sales", 0.0, 10_000.0, category = AccountCategory.REVENUE),
+            TrialBalanceRow("6", "6101", "Rent", 70_000.0, 0.0, category = AccountCategory.OPERATING_EXPENSES)
+        )
+        val summary = AccountingEngine.analyze(rows)
+
+        assertTrue("Total debit/credit balanced", summary.isTrialBalanced)
+        assertEquals(-60_000.0, summary.netProfit, 0.001)
+        assertEquals(-40_000.0, summary.totalEquityWithProfit, 0.001)
+        assertNotNull("Reversed balance alert required for Cash", summary.alerts.find { it.id == "reversed_1101" })
+        assertNotNull("Low liquidity alert required", summary.alerts.find { it.id == "low_liquidity" })
+        assertNotNull("Negative equity alert required", summary.alerts.find { it.id == "negative_equity" })
+        assertNotNull("High debt ratio alert required", summary.alerts.find { it.id == "high_leverage" })
+        assertNull("Without previous period, cash flow estimate must be null", summary.cashFlowEstimate)
+    }
+
+    @Test
+    fun internalPrecision_isPreservedBeforeDisplayRounding() {
+        val rows = listOf(
+            TrialBalanceRow("1", "4101", "Rev A", 0.0, 0.1, category = AccountCategory.REVENUE),
+            TrialBalanceRow("2", "4102", "Rev B", 0.0, 0.2, category = AccountCategory.REVENUE),
+            TrialBalanceRow("3", "1101", "Cash", 0.3, 0.0, category = AccountCategory.CURRENT_ASSETS)
+        )
+        val summary = AccountingEngine.analyze(rows)
+        assertTrue("Tolerance handles binary float sum 0.1 + 0.2", summary.isTrialBalanced)
+        assertEquals(0.3, summary.revenue, 1e-9)
+        assertEquals("0.30", NumberFormatters.formatMoney(summary.revenue, NumeralSystem.WESTERN))
     }
 
     @Test
@@ -45,8 +121,16 @@ class AccountingEngineTest {
     }
 
     @Test
-    fun formatter_supportsWesternAndArabicIndicNumerals() {
+    fun formatter_supportsWesternAndArabicIndicNumeralsAcrossFormats() {
         assertEquals("1,234.56", NumberFormatters.formatMoney(1234.56, NumeralSystem.WESTERN))
         assertEquals("١٬٢٣٤٫٥٦", NumberFormatters.formatMoney(1234.56, NumeralSystem.ARABIC_INDIC))
+        assertEquals("-45.50", NumberFormatters.formatMoney(-45.5, NumeralSystem.WESTERN))
+        assertEquals("-٤٥٫٥٠", NumberFormatters.formatMoney(-45.5, NumeralSystem.ARABIC_INDIC))
+        assertEquals("+12.3%", NumberFormatters.formatPercent(12.34, NumeralSystem.WESTERN, showSign = true))
+        assertEquals("+١٢٫٣%", NumberFormatters.formatPercent(12.34, NumeralSystem.ARABIC_INDIC, showSign = true))
+        assertEquals("2.50x", NumberFormatters.formatRatio(2.5, NumeralSystem.WESTERN))
+        assertEquals("٢٫٥٠x", NumberFormatters.formatRatio(2.5, NumeralSystem.ARABIC_INDIC))
+        assertEquals("—", NumberFormatters.formatPercent(null, NumeralSystem.WESTERN))
+        assertEquals("—", NumberFormatters.formatRatio(null, NumeralSystem.ARABIC_INDIC))
     }
 }
