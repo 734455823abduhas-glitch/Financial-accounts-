@@ -198,8 +198,12 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
                 statusMessage = if (isAr()) "تم مسح البيانات المحلية." else "Local data cleared."
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { repository.clear() }.onFailure { error ->
+        viewModelScope.launch {
+            runCatching {
+                persistenceMutex.withLock {
+                    withContext(Dispatchers.IO) { repository.clear() }
+                }
+            }.onFailure { error ->
                 _uiState.update {
                     it.copy(errorMessage = if (isAr()) {
                         "تعذّر مسح قاعدة البيانات: ${error.localizedMessage}"
@@ -236,14 +240,16 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
             is ParseResult.Success -> {
                 val summary = AccountingEngine.analyze(result.rows)
                 val persistenceError = runCatching {
-                    withContext(Dispatchers.IO) {
-                        repository.save(
-                            rows = result.rows,
+                    persistenceMutex.withLock {
+                        withContext(Dispatchers.IO) {
+                            repository.save(
+                                rows = result.rows,
                             sourceLabel = result.sourceLabel,
                             sourceAccountCount = result.sourceAccountCount,
                             currentPeriodLabel = if (result.rows.any { it.hasPrevious }) "الفترة الحالية" else "الفترة المستوردة",
-                            previousPeriodLabel = if (result.rows.any { it.hasPrevious }) "الفترة السابقة" else null
-                        )
+                                previousPeriodLabel = if (result.rows.any { it.hasPrevious }) "الفترة السابقة" else null
+                            )
+                        }
                     }
                 }.exceptionOrNull()
                 _uiState.update {
@@ -478,7 +484,9 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val stored = repository.load() ?: return@runCatching false
+                    val stored = persistenceMutex.withLock {
+                        withContext(Dispatchers.IO) { repository.load() }
+                    } ?: return@runCatching false
                     val json = MizanBackupManager.encode(stored)
                     MizanBackupManager.writeToUri(appContext(), uri, json)
                 }
@@ -513,7 +521,9 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
                 is BackupDecodeResult.Success -> {
                     val stored = decoded.dataset
                     val saveResult = runCatching {
-                        withContext(Dispatchers.IO) { repository.restore(stored) }
+                        persistenceMutex.withLock {
+                            withContext(Dispatchers.IO) { repository.restore(stored) }
+                        }
                     }
                     if (saveResult.isSuccess) {
                         _uiState.update {
