@@ -161,7 +161,7 @@ class AccountingEngineTest {
     @Test
     fun invalidImportedNumber_isRejectedWithRowAccountAndColumnDetails() {
         val result = TrialBalanceParser.parseCsvOrText(
-            "رمز الحساب,اسم الحساب,مدين,دائن\\n1101,النقدية بالصندوق,12O.50,0",
+            "رمز الحساب,اسم الحساب,مدين,دائن\n1101,النقدية بالصندوق,12O.50,0",
             "invalid.csv"
         )
 
@@ -186,7 +186,7 @@ class AccountingEngineTest {
     @Test
     fun parser_refusesUnrecognizedColumnLayoutInsteadOfGuessing() {
         val result = TrialBalanceParser.parseCsvOrText(
-            "Account,Amount,Dr/Cr\\nCash,100,0",
+            "Account,Amount,Dr/Cr\nCash,100,0",
             "ambiguous.csv"
         )
         assertTrue(result is com.example.data.ParseResult.Error)
@@ -195,7 +195,7 @@ class AccountingEngineTest {
     @Test
     fun parser_rejectsAccountCodeHeaderWhenAccountNameColumnIsMissing() {
         val result = TrialBalanceParser.parseCsvOrText(
-            "رقم الحساب,مدين,دائن\\n1101,100,0",
+            "رقم الحساب,مدين,دائن\n1101,100,0",
             "missing-name.csv"
         )
         assertTrue(result is com.example.data.ParseResult.Error)
