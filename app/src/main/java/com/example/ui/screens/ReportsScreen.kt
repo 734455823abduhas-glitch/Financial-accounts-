@@ -76,6 +76,8 @@ import com.example.localization.NumberFormatters
 import com.example.model.AppLanguage
 import com.example.model.NumeralSystem
 import com.example.model.ReportSettings
+import com.example.model.ReportApprovalPolicy
+import com.example.model.ReportApprovalStatus
 import com.example.ui.MizanUiState
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.BrandColorPresets
@@ -90,6 +92,7 @@ fun ReportsScreen(
     state: MizanUiState,
     strings: AppStrings,
     onUpdateSettings: ((ReportSettings) -> ReportSettings) -> Unit,
+    onApproveReport: () -> Unit,
     onPickLogo: () -> Unit,
     onExportPdf: () -> Unit,
     onSavePdfToDownloads: () -> Unit,
@@ -104,6 +107,14 @@ fun ReportsScreen(
 ) {
     val settings = state.settings
     val hasData = state.summary != null
+    val reportSummary = state.summary
+    val approvalStatus = reportSummary?.let { ReportApprovalPolicy.evaluate(it) }
+    val isReportApproved = reportSummary != null &&
+        ReportApprovalPolicy.canApprove(reportSummary) &&
+        state.approvedReportFingerprint == ReportApprovalPolicy.fingerprint(state.rows, settings)
+    val canApproveReport = reportSummary != null &&
+        ReportApprovalPolicy.canApprove(reportSummary) &&
+        !isReportApproved && !state.isBusy
     val context = LocalContext.current
     val logoBitmap = remember(settings.logoUri) {
         settings.logoUri?.let { uriStr ->
@@ -205,6 +216,79 @@ fun ReportsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(strings.exportSection, style = MaterialTheme.typography.titleMedium)
+
+                        if (reportSummary != null && approvalStatus != null) {
+                            val statusTitle = if (isReportApproved) {
+                                if (settings.language == AppLanguage.AR) "معتمد لهذه البيانات" else "Approved for this data"
+                            } else {
+                                when (approvalStatus) {
+                                    ReportApprovalStatus.COMPLETE_AND_BALANCED ->
+                                        if (settings.language == AppLanguage.AR) "مكتمل ومتوازن — جاهز للاعتماد" else "Complete and balanced — ready for approval"
+                                    ReportApprovalStatus.UNBALANCED ->
+                                        if (settings.language == AppLanguage.AR) "غير متوازن" else "Unbalanced"
+                                    ReportApprovalStatus.UNMAPPED_ACCOUNTS ->
+                                        if (settings.language == AppLanguage.AR) "يحتوي على حسابات غير مصنفة (${reportSummary.unmappedCount})" else "Contains unmapped accounts (${reportSummary.unmappedCount})"
+                                    ReportApprovalStatus.REVIEW_REQUIRED ->
+                                        if (settings.language == AppLanguage.AR) "يحتاج إلى مراجعة" else "Requires review"
+                                }
+                            }
+                            val statusDescription = when {
+                                isReportApproved -> if (settings.language == AppLanguage.AR)
+                                    "سيُصدر التقرير دون علامة المسودة ما دامت البيانات والإعدادات كما هي."
+                                else "The report will be exported without a draft watermark while its data and settings remain unchanged."
+                                approvalStatus == ReportApprovalStatus.UNBALANCED -> if (settings.language == AppLanguage.AR)
+                                    "تحقق من توازن ميزان المراجعة والميزانية قبل الاعتماد."
+                                else "Resolve trial-balance and balance-sheet differences before approval."
+                                approvalStatus == ReportApprovalStatus.UNMAPPED_ACCOUNTS -> if (settings.language == AppLanguage.AR)
+                                    "صنّف جميع الحسابات غير المصنفة ثم أعد التحليل."
+                                else "Map all unmapped accounts, then analyze again."
+                                approvalStatus == ReportApprovalStatus.REVIEW_REQUIRED -> if (settings.language == AppLanguage.AR)
+                                    "راجع التنبيهات والتحذيرات قبل اعتماد التقرير."
+                                else "Review warnings and alerts before approving."
+                                else -> if (settings.language == AppLanguage.AR)
+                                    "يظل التقرير مسودة حتى تضغط اعتماد التقرير صراحة."
+                                else "The report remains a draft until you explicitly approve it."
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isReportApproved) StatusPositive.copy(alpha = 0.08f) else StatusWarningSoft,
+                                border = BorderStroke(1.dp, if (isReportApproved) StatusPositive.copy(alpha = 0.30f) else StatusWarning.copy(alpha = 0.30f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        statusTitle,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isReportApproved) StatusPositive else StatusWarning
+                                    )
+                                    Text(
+                                        statusDescription,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = onApproveReport,
+                                            enabled = canApproveReport,
+                                            modifier = Modifier.testTag("approve_report_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(17.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(if (isReportApproved) {
+                                                if (settings.language == AppLanguage.AR) "تم الاعتماد" else "Approved"
+                                            } else {
+                                                if (settings.language == AppLanguage.AR) "اعتماد التقرير" else "Approve report"
+                                            })
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         if (!hasData) {
                             Surface(

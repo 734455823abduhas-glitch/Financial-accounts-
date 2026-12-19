@@ -438,6 +438,7 @@ private fun MizanAppShell(viewModel: MizanViewModel) {
                                 state = state,
                                 strings = strings,
                                 onUpdateSettings = { viewModel.updateSettings(it) },
+                                onApproveReport = { viewModel.approveCurrentReport() },
                                 onPickLogo = {
                                     logoPickerLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)

@@ -22,6 +22,8 @@ import com.example.model.AppLanguage
 import com.example.model.FinancialSummary
 import com.example.model.NumeralSystem
 import com.example.model.ReportSettings
+import com.example.model.ReportApprovalPolicy
+import com.example.model.ReportApprovalStatus
 import com.example.model.TrialBalanceRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,7 +61,8 @@ data class MizanUiState(
     val mappingSearchQuery: String = "",
     val mappingFilterCategory: AccountCategory? = null,
     val showOnlyUnmapped: Boolean = false,
-    val pendingSafExport: Pair<File, String>? = null
+    val pendingSafExport: Pair<File, String>? = null,
+    val approvedReportFingerprint: String? = null
 )
 
 class MizanViewModel(application: Application) : AndroidViewModel(application) {
@@ -283,6 +286,49 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    fun approveCurrentReport() {
+        val snapshot = _uiState.value
+        val summary = snapshot.summary ?: return
+        if (!ReportApprovalPolicy.canApprove(summary)) {
+            val message = when (ReportApprovalPolicy.evaluate(summary)) {
+                ReportApprovalStatus.UNBALANCED ->
+                    if (isAr()) "لا يمكن اعتماد التقرير قبل معالجة عدم التوازن." else "The report cannot be approved while it is unbalanced."
+                ReportApprovalStatus.UNMAPPED_ACCOUNTS ->
+                    if (isAr()) "لا يمكن اعتماد التقرير قبل تصنيف جميع الحسابات." else "Classify all accounts before approving the report."
+                ReportApprovalStatus.REVIEW_REQUIRED ->
+                    if (isAr()) "توجد تنبيهات تتطلب المراجعة قبل الاعتماد." else "Review the outstanding alerts before approving the report."
+                ReportApprovalStatus.COMPLETE_AND_BALANCED -> ""
+            }
+            _uiState.update { it.copy(errorMessage = message, statusMessage = null) }
+            return
+        }
+
+        val approvedFingerprint = ReportApprovalPolicy.fingerprint(snapshot.rows, snapshot.settings)
+        _uiState.update { current ->
+            val currentFingerprint = ReportApprovalPolicy.fingerprint(current.rows, current.settings)
+            if (currentFingerprint != approvedFingerprint || current.summary == null ||
+                !ReportApprovalPolicy.canApprove(current.summary)
+            ) {
+                current.copy(errorMessage = if (isAr()) {
+                    "تغيرت البيانات أثناء الاعتماد؛ راجع حالة التقرير ثم أعد المحاولة."
+                } else {
+                    "The report changed during approval. Review its status and try again."
+                })
+            } else {
+                current.copy(
+                    approvedReportFingerprint = approvedFingerprint,
+                    statusMessage = if (isAr()) "تم اعتماد التقرير لهذه البيانات والإعدادات." else "This report version has been approved."
+                )
+            }
+        }
+    }
+
+    private fun isSnapshotApproved(snapshot: MizanUiState): Boolean {
+        val summary = snapshot.summary ?: return false
+        return ReportApprovalPolicy.canApprove(summary) &&
+            snapshot.approvedReportFingerprint == ReportApprovalPolicy.fingerprint(snapshot.rows, snapshot.settings)
     }
 
     fun updateRowCategory(rowId: String, category: AccountCategory) {
@@ -562,14 +608,16 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun savePdfToDownloads() {
-        val summary = _uiState.value.summary ?: return
-        val settings = _uiState.value.settings
+        val snapshot = _uiState.value
+        val summary = snapshot.summary ?: return
+        val settings = snapshot.settings
+        val isApproved = isSnapshotApproved(snapshot)
         val mime = "application/pdf"
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val file = PdfReportExporter.export(appContext(), summary, settings)
+                    val file = PdfReportExporter.export(appContext(), summary, settings, isApproved)
                     file to ShareHelper.saveToDownloads(appContext(), file, mime)
                 }
             }
@@ -578,14 +626,16 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun savePptxToDownloads() {
-        val summary = _uiState.value.summary ?: return
-        val settings = _uiState.value.settings
+        val snapshot = _uiState.value
+        val summary = snapshot.summary ?: return
+        val settings = snapshot.settings
+        val isApproved = isSnapshotApproved(snapshot)
         val mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val file = PptxReportExporter.export(appContext(), summary, settings)
+                    val file = PptxReportExporter.export(appContext(), summary, settings, isApproved)
                     file to ShareHelper.saveToDownloads(appContext(), file, mime)
                 }
             }
@@ -630,12 +680,14 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun printPdf() {
-        val summary = _uiState.value.summary ?: return
-        val settings = _uiState.value.settings
+        val snapshot = _uiState.value
+        val summary = snapshot.summary ?: return
+        val settings = snapshot.settings
+        val isApproved = isSnapshotApproved(snapshot)
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             val result = withContext(Dispatchers.IO) {
-                runCatching { PdfReportExporter.export(appContext(), summary, settings) }
+                runCatching { PdfReportExporter.export(appContext(), summary, settings, isApproved) }
             }
             result.fold(
                 onSuccess = { file ->
@@ -668,12 +720,14 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun exportAndSharePdf() {
-        val summary = _uiState.value.summary ?: return
-        val settings = _uiState.value.settings
+        val snapshot = _uiState.value
+        val summary = snapshot.summary ?: return
+        val settings = snapshot.settings
+        val isApproved = isSnapshotApproved(snapshot)
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             val result = withContext(Dispatchers.IO) {
-                runCatching { PdfReportExporter.export(appContext(), summary, settings) }
+                runCatching { PdfReportExporter.export(appContext(), summary, settings, isApproved) }
             }
             result.fold(
                 onSuccess = { file ->
@@ -705,12 +759,14 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun exportAndSharePptx() {
-        val summary = _uiState.value.summary ?: return
-        val settings = _uiState.value.settings
+        val snapshot = _uiState.value
+        val summary = snapshot.summary ?: return
+        val settings = snapshot.settings
+        val isApproved = isSnapshotApproved(snapshot)
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
             val result = withContext(Dispatchers.IO) {
-                runCatching { PptxReportExporter.export(appContext(), summary, settings) }
+                runCatching { PptxReportExporter.export(appContext(), summary, settings, isApproved) }
             }
             result.fold(
                 onSuccess = { file ->
