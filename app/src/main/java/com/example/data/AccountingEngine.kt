@@ -428,6 +428,7 @@ object AccountingEngine {
     private fun validateRows(rows: List<TrialBalanceRow>) {
         val issues = mutableListOf<String>()
         val firstRowByCode = mutableMapOf<String, Int>()
+        val firstOriginalCodeByCode = mutableMapOf<String, String>()
 
         rows.forEachIndexed { index, row ->
             val rowNumber = index + 1
@@ -439,8 +440,9 @@ object AccountingEngine {
                 issues += "الصف $rowNumber: الحساب «$displayName» لا يحتوي على رمز حساب."
             } else {
                 val previousRow = firstRowByCode.putIfAbsent(normalizedCode, rowNumber)
+                val firstOriginalCode = firstOriginalCodeByCode.putIfAbsent(normalizedCode, displayCode)
                 if (previousRow != null) {
-                    issues += "تكرار رمز الحساب «$displayCode» للحساب «$displayName» في الصف $rowNumber؛ ظهر أولاً في الصف $previousRow."
+                    issues += "تكرار رمز الحساب «$displayCode» (مطابق للرمز الأصلي «${firstOriginalCode ?: displayCode}») للحساب «$displayName» في الصف $rowNumber؛ ظهر أولاً في الصف $previousRow."
                 }
             }
 
