@@ -77,6 +77,13 @@ fun ExpenseBreakdownCard(
             ChartSlice(AccountCategory.OTHER_EXPENSES.label(strings.lang), summary.otherExpenses.coerceAtLeast(0.0), ChartCoral)
         ).filter { it.value > 0.0 }
     }
+    val negativeExpenseEntries = remember(summary, strings.lang) {
+        listOf(
+            AccountCategory.COST_OF_SALES.label(strings.lang) to summary.costOfSales,
+            AccountCategory.OPERATING_EXPENSES.label(strings.lang) to summary.operatingExpenses,
+            AccountCategory.OTHER_EXPENSES.label(strings.lang) to summary.otherExpenses
+        ).filter { it.second < 0.0 }
+    }
     val total = slices.sumOf { it.value }
     var selectedIdx by remember { mutableIntStateOf(-1) }
     val selected = slices.getOrNull(selectedIdx)
@@ -195,6 +202,25 @@ fun ExpenseBreakdownCard(
                     }
                 }
             }
+
+            if (negativeExpenseEntries.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = if (strings.lang == com.example.model.AppLanguage.AR)
+                        "أرصدة سالبة لا تدخل في نسب المخطط:"
+                    else
+                        "Negative balances excluded from the positive expense breakdown:",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = ChartCoral
+                )
+                negativeExpenseEntries.forEach { (label, value) ->
+                    Text(
+                        text = "$label: ${NumberFormatters.formatCompact(value, numerals, currency)}",
+                        style = NumberTextStyle.copy(fontSize = 10.5.sp),
+                        color = ChartCoral
+                    )
+                }
+            }
         }
     }
 }
@@ -227,10 +253,12 @@ fun BalanceStructureCard(
                 title = strings.kpiTotalAssets,
                 totalLabel = NumberFormatters.formatCompact(summary.totalAssets, numerals, currency),
                 segments = listOf(
-                    Triple(AccountCategory.CURRENT_ASSETS.shortLabel(strings.lang), summary.currentAssets.coerceAtLeast(0.0), ChartJade),
-                    Triple(AccountCategory.NON_CURRENT_ASSETS.shortLabel(strings.lang), summary.nonCurrentAssets.coerceAtLeast(0.0), ChartEmerald)
+                    Triple(AccountCategory.CURRENT_ASSETS.shortLabel(strings.lang), summary.currentAssets, ChartJade),
+                    Triple(AccountCategory.NON_CURRENT_ASSETS.shortLabel(strings.lang), summary.nonCurrentAssets, ChartEmerald)
                 ),
-                scaleMax = maxTotal
+                scaleMax = maxTotal,
+                numerals = numerals,
+                currency = currency
             )
 
             // Liabilities & Equity Stacked Bar
@@ -238,11 +266,13 @@ fun BalanceStructureCard(
                 title = strings.totalLiabEquity,
                 totalLabel = NumberFormatters.formatCompact(summary.totalLiabilitiesAndEquity, numerals, currency),
                 segments = listOf(
-                    Triple(AccountCategory.CURRENT_LIABILITIES.shortLabel(strings.lang), summary.currentLiabilities.coerceAtLeast(0.0), ChartCoral),
-                    Triple(AccountCategory.NON_CURRENT_LIABILITIES.shortLabel(strings.lang), summary.nonCurrentLiabilities.coerceAtLeast(0.0), ChartTeal),
-                    Triple(AccountCategory.EQUITY.shortLabel(strings.lang), summary.totalEquityWithProfit.coerceAtLeast(0.0), ChartGold)
+                    Triple(AccountCategory.CURRENT_LIABILITIES.shortLabel(strings.lang), summary.currentLiabilities, ChartCoral),
+                    Triple(AccountCategory.NON_CURRENT_LIABILITIES.shortLabel(strings.lang), summary.nonCurrentLiabilities, ChartTeal),
+                    Triple(AccountCategory.EQUITY.shortLabel(strings.lang), summary.totalEquityWithProfit, ChartGold)
                 ),
-                scaleMax = maxTotal
+                scaleMax = maxTotal,
+                numerals = numerals,
+                currency = currency
             )
         }
     }
@@ -253,9 +283,11 @@ private fun StackedBarRow(
     title: String,
     totalLabel: String,
     segments: List<Triple<String, Double, Color>>,
-    scaleMax: Double
+    scaleMax: Double,
+    numerals: NumeralSystem,
+    currency: String
 ) {
-    val segSum = segments.sumOf { it.second }.coerceAtLeast(0.0)
+    val segSum = segments.sumOf { it.second.coerceAtLeast(0.0) }.coerceAtLeast(0.0)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -311,7 +343,7 @@ private fun StackedBarRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            segments.forEach { (label, _, color) ->
+            segments.forEach { (label, value, color) ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -320,13 +352,13 @@ private fun StackedBarRow(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(color)
+                            .background(if (value < 0.0) ChartCoral else color)
                     )
                     Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        text = "$label: ${NumberFormatters.formatCompact(value, numerals, currency)}",
+                        style = NumberTextStyle.copy(fontSize = 10.5.sp),
+                        color = if (value < 0.0) ChartCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2
                     )
                 }
             }
@@ -408,7 +440,7 @@ fun PeriodComparisonCard(
                                     .width(16.dp)
                                     .fillMaxHeight(prevFrac)
                                     .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
-                                    .background(ChartSlate.copy(alpha = 0.42f))
+                                    .background(if (prev < 0.0) ChartCoral.copy(alpha = 0.65f) else ChartSlate.copy(alpha = 0.42f))
                             )
                             Box(
                                 modifier = Modifier
@@ -429,6 +461,17 @@ fun PeriodComparisonCard(
                         )
                     }
                 }
+            }
+
+            if (items.any { it.second < 0.0 || it.third < 0.0 }) {
+                Text(
+                    text = if (strings.lang == com.example.model.AppLanguage.AR)
+                        "الأشرطة تعرض مقدار الرصيد؛ اللون المرجاني يوضح الرصيد السالب، وتبقى إشارته ظاهرة في القيمة المكتوبة."
+                    else
+                        "Bars show balance magnitude; coral marks negative balances, whose minus sign remains visible in the value label.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ChartCoral
+                )
             }
         }
     }
