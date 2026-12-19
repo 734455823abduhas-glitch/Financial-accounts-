@@ -6,6 +6,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AccountingEngine
 import com.example.data.MappingTemplateStore
+import com.example.data.BackupDecodeResult
+import com.example.data.MizanBackupManager
+import com.example.data.MizanRepository
 import com.example.data.ParseResult
 import com.example.data.SampleTrialBalance
 import com.example.data.TrialBalanceParser
@@ -27,6 +30,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class MainTab {
     DASHBOARD, MAPPING, STATEMENTS, REPORTS
@@ -43,6 +48,9 @@ data class MizanUiState(
     val activeTab: MainTab = MainTab.DASHBOARD,
     val activeStatementTab: StatementTab = StatementTab.BALANCE_SHEET,
     val sourceLabel: String? = null,
+    val sourceAccountCount: Int = 0,
+    val currentPeriodLabel: String = "الفترة الحالية",
+    val previousPeriodLabel: String? = null,
     val isBusy: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
@@ -62,6 +70,69 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
         )
     )
     val uiState: StateFlow<MizanUiState> = _uiState.asStateFlow()
+
+    private val repository = MizanRepository(application)
+    private val persistenceMutex = Mutex()
+
+    init {
+        viewModelScope.launch {
+            val stored = runCatching {
+                withContext(Dispatchers.IO) { repository.load() }
+            }.getOrNull()
+            if (stored != null) {
+                _uiState.update {
+                    it.copy(
+                        rows = stored.rows,
+                        summary = AccountingEngine.analyze(stored.rows),
+                        sourceLabel = stored.metadata.sourceLabel,
+                        sourceAccountCount = stored.metadata.sourceAccountCount,
+                        currentPeriodLabel = stored.metadata.currentPeriodLabel,
+                        previousPeriodLabel = stored.metadata.previousPeriodLabel,
+                        statusMessage = if (isAr()) {
+                            "تمت استعادة ${stored.rows.size} حساباً محفوظاً محلياً."
+                        } else {
+                            "Restored ${stored.rows.size} locally saved accounts."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private fun persistDataset(
+        rows: List<TrialBalanceRow>,
+        sourceLabel: String?,
+        sourceAccountCount: Int,
+        currentPeriodLabel: String,
+        previousPeriodLabel: String?
+    ) {
+        val safeSource = sourceLabel ?: "Local dataset"
+        viewModelScope.launch {
+            runCatching {
+                persistenceMutex.withLock {
+                    withContext(Dispatchers.IO) {
+                        repository.save(
+                            rows = rows,
+                            sourceLabel = safeSource,
+                            sourceAccountCount = sourceAccountCount.coerceAtLeast(rows.size),
+                            currentPeriodLabel = currentPeriodLabel,
+                            previousPeriodLabel = previousPeriodLabel
+                        )
+                    }
+                }
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        errorMessage = if (isAr()) {
+                            "تعذّر حفظ البيانات في قاعدة البيانات المحلية: ${error.localizedMessage}"
+                        } else {
+                            "Could not save local database: ${error.localizedMessage}"
+                        }
+                    )
+                }
+            }
+        }
+    }
 
     private fun appContext() = getApplication<Application>()
 
@@ -95,11 +166,21 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
                 rows = sample,
                 summary = summary,
                 sourceLabel = if (isAr()) "عينة جاهزة — شركة النور (2025/2026)" else "Sample — Al-Noor Co. (2025/2026)",
+                sourceAccountCount = sample.size,
+                currentPeriodLabel = "2026",
+                previousPeriodLabel = "2025",
                 statusMessage = if (isAr()) "تم تحميل 26 حساباً مع مقارنة الفترة السابقة بنجاح." else "Loaded 26 accounts with prior period comparison.",
                 errorMessage = null,
                 activeTab = MainTab.DASHBOARD
             )
         }
+        persistDataset(
+            rows = sample,
+            sourceLabel = if (isAr()) "عينة جاهزة — شركة النور (2025/2026)" else "Sample — Al-Noor Co. (2025/2026)",
+            sourceAccountCount = sample.size,
+            currentPeriodLabel = "2026",
+            previousPeriodLabel = "2025"
+        )
     }
 
     fun clearAllData() {
@@ -108,11 +189,25 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
                 rows = emptyList(),
                 summary = null,
                 sourceLabel = null,
+                sourceAccountCount = 0,
+                currentPeriodLabel = "الفترة الحالية",
+                previousPeriodLabel = null,
                 mappingSearchQuery = "",
                 mappingFilterCategory = null,
                 showOnlyUnmapped = false,
                 statusMessage = if (isAr()) "تم مسح البيانات المحلية." else "Local data cleared."
             )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.clear() }.onFailure { error ->
+                _uiState.update {
+                    it.copy(errorMessage = if (isAr()) {
+                        "تعذّر مسح قاعدة البيانات: ${error.localizedMessage}"
+                    } else {
+                        "Could not clear local database: ${error.localizedMessage}"
+                    })
+                }
+            }
         }
     }
 
@@ -136,23 +231,40 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun handleParseResult(result: ParseResult) {
+    private suspend fun handleParseResult(result: ParseResult) {
         when (result) {
             is ParseResult.Success -> {
                 val summary = AccountingEngine.analyze(result.rows)
+                val persistenceError = runCatching {
+                    withContext(Dispatchers.IO) {
+                        repository.save(
+                            rows = result.rows,
+                            sourceLabel = result.sourceLabel,
+                            sourceAccountCount = result.sourceAccountCount,
+                            currentPeriodLabel = if (result.rows.any { it.hasPrevious }) "الفترة الحالية" else "الفترة المستوردة",
+                            previousPeriodLabel = if (result.rows.any { it.hasPrevious }) "الفترة السابقة" else null
+                        )
+                    }
+                }.exceptionOrNull()
                 _uiState.update {
                     it.copy(
                         isBusy = false,
                         rows = result.rows,
                         summary = summary,
                         sourceLabel = result.sourceLabel,
+                        sourceAccountCount = result.sourceAccountCount,
+                        currentPeriodLabel = if (result.rows.any { row -> row.hasPrevious }) "الفترة الحالية" else "الفترة المستوردة",
+                        previousPeriodLabel = if (result.rows.any { row -> row.hasPrevious }) "الفترة السابقة" else null,
                         activeTab = MainTab.DASHBOARD,
                         statusMessage = if (isAr()) {
-                            "تم استيراد ${result.rows.size} حساباً محلياً بنجاح."
+                            "تم استيراد ومطابقة ${result.importedAccountCount} من ${result.sourceAccountCount} حساباً."
                         } else {
-                            "Imported ${result.rows.size} accounts locally."
+                            "Imported and reconciled ${result.importedAccountCount} of ${result.sourceAccountCount} accounts."
                         },
-                        errorMessage = null
+                        errorMessage = persistenceError?.let { error ->
+                            if (isAr()) "تم الاستيراد لكن تعذّر حفظ البيانات محلياً: ${error.localizedMessage}"
+                            else "Import succeeded but local persistence failed: ${error.localizedMessage}"
+                        }
                     )
                 }
             }
@@ -176,6 +288,7 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
         }
         val summary = AccountingEngine.analyze(updated)
         _uiState.update { it.copy(rows = updated, summary = summary) }
+        persistCurrentSnapshot(updated)
     }
 
     fun toggleCashAccount(rowId: String) {
@@ -186,6 +299,7 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
         }
         val summary = AccountingEngine.analyze(updated)
         _uiState.update { it.copy(rows = updated, summary = summary) }
+        persistCurrentSnapshot(updated)
     }
 
     fun runAutoMapping() {
@@ -202,6 +316,19 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
                 statusMessage = if (isAr()) "تم تحديث التصنيف الذكي لجميع الحسابات." else "Smart auto-mapping applied to all accounts."
             )
         }
+        persistCurrentSnapshot(updated)
+    }
+
+    private fun persistCurrentSnapshot(rows: List<TrialBalanceRow>) {
+        val state = _uiState.value
+        if (rows.isEmpty()) return
+        persistDataset(
+            rows = rows,
+            sourceLabel = state.sourceLabel,
+            sourceAccountCount = state.sourceAccountCount.coerceAtLeast(rows.size),
+            currentPeriodLabel = state.currentPeriodLabel,
+            previousPeriodLabel = state.previousPeriodLabel
+        )
     }
 
     fun updateMappingSearch(query: String) {
@@ -340,6 +467,85 @@ class MizanViewModel(application: Application) : AndroidViewModel(application) {
                         if (isAr()) "فشل حفظ الملف في الموقع المحدد." else "Failed to save file."
                     } else null
                 )
+            }
+        }
+    }
+
+
+    fun exportBackupToUri(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stored = repository.load() ?: return@runCatching false
+                    val json = MizanBackupManager.encode(stored)
+                    MizanBackupManager.writeToUri(appContext(), uri, json)
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    isBusy = false,
+                    statusMessage = if (result.getOrDefault(false)) {
+                        if (isAr()) "تم إنشاء النسخة الاحتياطية للحسابات والتصنيفات." else "Account and mapping backup created."
+                    } else null,
+                    errorMessage = if (result.isFailure || !result.getOrDefault(false)) {
+                        if (isAr()) "تعذّر إنشاء النسخة الاحتياطية أو لا توجد بيانات محفوظة." else "Backup failed or there is no saved dataset."
+                    } else null
+                )
+            }
+        }
+    }
+
+    fun restoreBackupFromUri(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+            val decoded = withContext(Dispatchers.IO) {
+                val json = MizanBackupManager.readFromUri(appContext(), uri)
+                    ?: return@withContext BackupDecodeResult.Error("تعذّر قراءة ملف النسخة الاحتياطية.")
+                MizanBackupManager.decode(json)
+            }
+
+            when (decoded) {
+                is BackupDecodeResult.Error -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = decoded.message)
+                }
+                is BackupDecodeResult.Success -> {
+                    val stored = decoded.dataset
+                    val saveResult = runCatching {
+                        withContext(Dispatchers.IO) { repository.restore(stored) }
+                    }
+                    if (saveResult.isSuccess) {
+                        _uiState.update {
+                            it.copy(
+                                isBusy = false,
+                                rows = stored.rows,
+                                summary = AccountingEngine.analyze(stored.rows),
+                                sourceLabel = stored.metadata.sourceLabel,
+                                sourceAccountCount = stored.metadata.sourceAccountCount,
+                                currentPeriodLabel = stored.metadata.currentPeriodLabel,
+                                previousPeriodLabel = stored.metadata.previousPeriodLabel,
+                                activeTab = MainTab.DASHBOARD,
+                                statusMessage = if (isAr()) {
+                                    "تمت استعادة ${stored.rows.size} حساباً وتصنيفاتها بنجاح."
+                                } else {
+                                    "Restored ${stored.rows.size} accounts and their mappings."
+                                },
+                                errorMessage = null
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isBusy = false,
+                                errorMessage = if (isAr()) {
+                                    "تعذّرت كتابة النسخة الاحتياطية إلى قاعدة البيانات."
+                                } else {
+                                    "Could not restore backup into the local database."
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
     }

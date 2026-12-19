@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.Upload
 import java.io.File
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -97,6 +98,8 @@ fun ReportsScreen(
     onSavePptxToDownloads: () -> Unit,
     onOpenPreview: () -> Unit,
     onLoadSample: () -> Unit,
+    onCreateBackup: () -> Unit,
+    onRestoreBackup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val settings = state.settings
@@ -129,6 +132,65 @@ fun ReportsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item { SectionHeader(title = strings.reportsTitle) }
+
+
+            // Local database backup and restore
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            if (settings.language == AppLanguage.AR) "النسخ الاحتياطي والاستعادة" else "Local Backup & Restore",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            if (settings.language == AppLanguage.AR)
+                                "يحفظ ميزان المراجعة والتصنيفات اليدوية والفترات ومصدر الاستيراد في ملف JSON واحد."
+                            else
+                                "Save the trial balance, manual mappings, financial periods, and import source in one JSON file.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (state.rows.isNotEmpty()) {
+                            Text(
+                                if (settings.language == AppLanguage.AR)
+                                    "الحسابات المحفوظة: ${state.rows.size} — المصدر: ${state.sourceLabel ?: "محلي"}"
+                                else
+                                    "Saved accounts: ${state.rows.size} — Source: ${state.sourceLabel ?: "Local"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(
+                                onClick = onCreateBackup,
+                                enabled = state.rows.isNotEmpty() && !state.isBusy,
+                                modifier = Modifier.weight(1f).testTag("create_database_backup_button")
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (settings.language == AppLanguage.AR) "إنشاء نسخة" else "Create backup")
+                            }
+                            OutlinedButton(
+                                onClick = onRestoreBackup,
+                                enabled = !state.isBusy,
+                                modifier = Modifier.weight(1f).testTag("restore_database_backup_button")
+                            ) {
+                                Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (settings.language == AppLanguage.AR) "استعادة نسخة" else "Restore backup")
+                            }
+                        }
+                    }
+                }
+            }
 
             // Export Actions Section
             item {

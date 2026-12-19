@@ -115,9 +115,9 @@ class AccountingEngineTest {
 
     @Test
     fun numberParser_handlesArabicDigitsAndParentheses() {
-        assertEquals(1234.56, TrialBalanceParser.parseNumber("١٬٢٣٤٫٥٦"), 0.001)
-        assertEquals(-5000.0, TrialBalanceParser.parseNumber("(5,000.00)"), 0.001)
-        assertEquals(25000.0, TrialBalanceParser.parseNumber("25,000 ر.س"), 0.001)
+        assertEquals(1234.56, TrialBalanceParser.parseNumber("١٬٢٣٤٫٥٦")!!, 0.001)
+        assertEquals(-5000.0, TrialBalanceParser.parseNumber("(5,000.00)")!!, 0.001)
+        assertEquals(25000.0, TrialBalanceParser.parseNumber("25,000 ر.س")!!, 0.001)
     }
 
     @Test
@@ -157,4 +157,68 @@ class AccountingEngineTest {
         assertNull("Contra Asset label/code must be ignored", summary.alerts.find { it.id == "reversed_CONTRA-1" })
         assertNotNull("Regular reversed asset must still trigger alert", summary.alerts.find { it.id == "reversed_1209" })
     }
+
+    @Test
+    fun invalidImportedNumber_isRejectedWithRowAccountAndColumnDetails() {
+        val result = TrialBalanceParser.parseCsvOrText(
+            "رمز الحساب,اسم الحساب,مدين,دائن\\n1101,النقدية بالصندوق,12O.50,0",
+            "invalid.csv"
+        )
+
+        assertTrue("Invalid numeric data must reject the whole import", result is com.example.data.ParseResult.Error)
+        val error = result as com.example.data.ParseResult.Error
+        assertEquals(1, error.issues.size)
+        assertEquals(2, error.issues.single().rowNumber)
+        assertEquals("النقدية بالصندوق", error.issues.single().accountName)
+        assertEquals("مدين", error.issues.single().columnName)
+        assertTrue(error.messageAr.contains("الصف 2"))
+    }
+
+    @Test
+    fun numberParser_supportsYemeniRiyalAndRejectsMalformedGrouping() {
+        assertEquals(1_200.0, TrialBalanceParser.parseNumber("1,200 YER")!!, 0.001)
+        assertEquals(1_200.0, TrialBalanceParser.parseNumber("1,200 ر.ي")!!, 0.001)
+        assertEquals(1_200.0, TrialBalanceParser.parseNumber("١٬٢٠٠ ريال يمني")!!, 0.001)
+        assertNull("Letters inside a number must not silently become zero", TrialBalanceParser.parseNumber("12O.50"))
+        assertNull("Malformed thousands separators must be rejected", TrialBalanceParser.parseNumber("1,2,3"))
+    }
+
+    @Test
+    fun parser_refusesUnrecognizedColumnLayoutInsteadOfGuessing() {
+        val result = TrialBalanceParser.parseCsvOrText(
+            "Account,Amount,Dr/Cr\\nCash,100,0",
+            "ambiguous.csv"
+        )
+        assertTrue(result is com.example.data.ParseResult.Error)
+    }
+
+    @Test
+    fun parser_reportsSuccessfulAccountCountReconciliation() {
+        val result = TrialBalanceParser.parseCsvOrText(SampleTrialBalance.sampleCsvText(), "sample.csv")
+        assertTrue(result is com.example.data.ParseResult.Success)
+        val success = result as com.example.data.ParseResult.Success
+        assertEquals(success.sourceAccountCount, success.importedAccountCount)
+        assertEquals(success.rows.size, success.importedAccountCount)
+    }
+
+    @Test
+    fun autoMapping_specificExceptionsPrecedeGenericKeywords() {
+        assertEquals(
+            AccountCategory.CURRENT_LIABILITIES,
+            TrialBalanceParser.autoMapCategory("2101", "Bank Overdraft")
+        )
+        assertEquals(
+            AccountCategory.CURRENT_LIABILITIES,
+            TrialBalanceParser.autoMapCategory("2102", "Short-term Loan")
+        )
+        assertEquals(
+            AccountCategory.OTHER_EXPENSES,
+            TrialBalanceParser.autoMapCategory("7101", "Income Tax Expense")
+        )
+        assertEquals(
+            AccountCategory.UNMAPPED,
+            TrialBalanceParser.autoMapCategory("9999", "Miscellaneous account")
+        )
+    }
+
 }

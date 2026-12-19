@@ -151,6 +151,18 @@ private fun MizanAppShell(viewModel: MizanViewModel) {
         if (uri != null) viewModel.importMappingTemplateFromUri(uri)
     }
 
+    val databaseBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportBackupToUri(uri)
+    }
+
+    val databaseRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.restoreBackupFromUri(uri)
+    }
+
     val logoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -437,7 +449,9 @@ private fun MizanAppShell(viewModel: MizanViewModel) {
                                 onExportPptx = { viewModel.exportAndSharePptx() },
                                 onSavePptxToDownloads = { viewModel.savePptxToDownloads() },
                                 onOpenPreview = { viewModel.openPreviewDialog(true) },
-                                onLoadSample = { viewModel.loadSampleData() }
+                                onLoadSample = { viewModel.loadSampleData() },
+                                onCreateBackup = { databaseBackupLauncher.launch("mizan_backup.json") },
+                                onRestoreBackup = { databaseRestoreLauncher.launch(arrayOf("application/json", "text/*", "*/*")) }
                             )
                         }
                     }
