@@ -728,6 +728,9 @@ object TrialBalanceParser {
                 "مكافاة نهاية الخدمة", "سندات", "تمويل طويل الاجل"
             ) -> AccountCategory.NON_CURRENT_LIABILITIES
 
+            containsAny(normalizedName, "loan", "borrowing", "قرض", "قروض", "تمويل") ->
+                AccountCategory.UNMAPPED
+
             containsAny(
                 normalizedName, "accounts payable", "trade payable", "supplier",
                 "payable", "accrued", "vat payable", "overdue tax",
