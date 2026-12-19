@@ -629,11 +629,11 @@ object TrialBalanceParser {
     )
 
     private fun hasNumericEvidence(first: String?, second: String?): Boolean {
-        val firstValue = first?.takeIf { it.isNotBlank() }?.let(::parseNumber)
-        val secondValue = second?.takeIf { it.isNotBlank() }?.let(::parseNumber)
-        return (firstValue != null || first.isNullOrBlank()) &&
-            (secondValue != null || second.isNullOrBlank()) &&
-            (!first.isNullOrBlank() || !second.isNullOrBlank())
+        fun isNumericOrBlank(raw: String?): Boolean =
+            raw.isNullOrBlank() || (raw.any { it.isDigit() } && parseNumber(raw) != null)
+
+        return isNumericOrBlank(first) && isNumericOrBlank(second) &&
+            (first?.any { it.isDigit() } == true || second?.any { it.isDigit() } == true)
     }
 
     private fun normalizeHeader(value: String): String =
@@ -650,8 +650,10 @@ object TrialBalanceParser {
             value.contains("prev") || value.contains("مقارن")
 
     private fun isNameHeader(value: String): Boolean =
-        value.contains("اسم") || value.contains("حساب") || value.contains("بيان") ||
-            value.contains("account") || value == "name" || value.contains("title")
+        value.contains("اسم") || value.contains("بيان") ||
+            value == "account" || value == "name" ||
+            value.contains("account name") || value.contains("account title") ||
+            value.contains("account description")
 
     private fun isCodeHeader(value: String): Boolean =
         value.contains("رمز") || value.contains("رقم") || value.contains("كود") ||

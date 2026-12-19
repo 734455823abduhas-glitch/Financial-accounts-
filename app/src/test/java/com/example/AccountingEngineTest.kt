@@ -193,6 +193,15 @@ class AccountingEngineTest {
     }
 
     @Test
+    fun parser_rejectsAccountCodeHeaderWhenAccountNameColumnIsMissing() {
+        val result = TrialBalanceParser.parseCsvOrText(
+            "رقم الحساب,مدين,دائن\\n1101,100,0",
+            "missing-name.csv"
+        )
+        assertTrue(result is com.example.data.ParseResult.Error)
+    }
+
+    @Test
     fun parser_reportsSuccessfulAccountCountReconciliation() {
         val result = TrialBalanceParser.parseCsvOrText(SampleTrialBalance.sampleCsvText(), "sample.csv")
         assertTrue(result is com.example.data.ParseResult.Success)

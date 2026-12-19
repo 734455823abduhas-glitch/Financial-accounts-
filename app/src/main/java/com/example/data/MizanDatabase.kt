@@ -35,7 +35,11 @@ data class ImportDatasetEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("datasetId"), Index("sortOrder"), Index("accountCode")]
+    indices = [
+        Index(value = ["datasetId"]),
+        Index(value = ["sortOrder"]),
+        Index(value = ["accountCode"])
+    ]
 )
 data class TrialBalanceRowEntity(
     @PrimaryKey val rowId: String,
