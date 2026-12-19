@@ -113,13 +113,17 @@ object MizanBackupManager {
         BackupDecodeResult.Error(error.message ?: "تعذّر قراءة النسخة الاحتياطية.")
     }
 
-    fun writeToUri(context: Context, uri: Uri, json: String): Boolean = runCatching {
-        context.contentResolver.openOutputStream(uri)?.use { output ->
-            output.write(json.toByteArray(Charsets.UTF_8))
-            output.flush()
-        } ?: return false
-        true
-    }.getOrDefault(false)
+    fun writeToUri(context: Context, uri: Uri, json: String): Boolean {
+        return runCatching {
+            val output = context.contentResolver.openOutputStream(uri)
+                ?: return@runCatching false
+            output.use {
+                it.write(json.toByteArray(Charsets.UTF_8))
+                it.flush()
+            }
+            true
+        }.getOrDefault(false)
+    }
 
     fun readFromUri(context: Context, uri: Uri): String? = runCatching {
         context.contentResolver.openInputStream(uri)?.use { input ->

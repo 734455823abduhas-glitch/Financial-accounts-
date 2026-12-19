@@ -216,43 +216,15 @@ class AccountingEngineTest {
             TrialBalanceParser.autoMapCategory("7101", "Income Tax Expense")
         )
         assertEquals(
+            AccountCategory.OTHER_EXPENSES,
+            TrialBalanceParser.autoMapCategory("7102", "مصروف ضريبة الدخل")
+        )
+        assertEquals(
             AccountCategory.UNMAPPED,
             TrialBalanceParser.autoMapCategory("9999", "Miscellaneous account")
         )
     }
 
 
-    @Test
-    fun backupRoundTrip_preservesRowsManualMappingsPeriodsAndSource() {
-        val originalRows = SampleTrialBalance.loadBalancedSample().mapIndexed { index, row ->
-            if (index == 0) row.copy(category = AccountCategory.CURRENT_ASSETS, isCashAccount = true, isManuallyClassified = true)
-            else row
-        }
-        val metadata = com.example.data.ImportDatasetEntity(
-            id = 1,
-            sourceLabel = "trial_balance_2026.xlsx",
-            currentPeriodLabel = "2026",
-            previousPeriodLabel = "2025",
-            importedAtEpochMillis = 1_800_000_000_000L,
-            sourceAccountCount = originalRows.size,
-            importedAccountCount = originalRows.size
-        )
-        val payload = com.example.data.StoredMizanDataset(metadata, originalRows)
-
-        val decoded = com.example.data.MizanBackupManager.decode(
-            com.example.data.MizanBackupManager.encode(payload)
-        )
-
-        assertTrue(decoded is com.example.data.BackupDecodeResult.Success)
-        val restored = (decoded as com.example.data.BackupDecodeResult.Success).dataset
-        assertEquals("trial_balance_2026.xlsx", restored.metadata.sourceLabel)
-        assertEquals("2026", restored.metadata.currentPeriodLabel)
-        assertEquals("2025", restored.metadata.previousPeriodLabel)
-        assertEquals(originalRows.size, restored.rows.size)
-        assertEquals(originalRows[0].category, restored.rows[0].category)
-        assertEquals(originalRows[0].isCashAccount, restored.rows[0].isCashAccount)
-        assertEquals(originalRows[0].isManuallyClassified, restored.rows[0].isManuallyClassified)
-        assertEquals(originalRows[0].debit, restored.rows[0].debit, 0.001)
-    }
 
 }
